@@ -4,10 +4,9 @@ Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users,
 
 ## [0.119.0] - 2026-11-28
 
-- **Breaking (querier):** an update always updates: an upsert whose found row has nothing left to assign, such as a payload of only its conflict keys, and an `updateMany(Entity, q, {})` now update the row, so its stamps, `onUpdate` fields, update triggers and update policies apply, a touch. `updateMany` answers how many rows it matched. Only `$update: {}` keeps a found row's values.
-- **Breaking (querier):** an `updatable(false)` field named in `updateMany`, `updateOneById`, an upsert's `$update` or a trigger's `updateTable` is refused by name, where it was dropped and an upsert kept the row unchanged.
-- **Fixed (mysql, mariadb):** an upsert keeping a found row no longer turns the insert's errors into warnings (`INSERT IGNORE` stored `''` for a `NULL`): it assigns the row its key, which fires its update triggers.
-- The SQL dialects' `insert` and `upsert` take the rows a caller writes (`EntityWrite`), its generated key left out.
+- **Breaking (querier):** an update always updates. An upsert of only the conflict keys, and `updateMany(Entity, q, {})`, now touch the row, firing its stamps, `onUpdate` fields, triggers and update policies. Only `$update: {}` keeps a found row.
+- **Breaking (querier):** an update naming an `updatable(false)` field is refused, where the field was dropped.
+- **Fixed (mysql, mariadb):** keeping a found row no longer uses `INSERT IGNORE`, which turned the insert's errors into warnings; its update triggers now fire.
 
 ## [0.118.3] - 2026-11-20
 
