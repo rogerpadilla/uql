@@ -1,5 +1,5 @@
 import type { SelectTerm } from '../dialect/abstractSqlDialect.js';
-import type { EntityMeta, EntityPredicate, FieldKey, UpdatePayload } from './entity.js';
+import type { EntityMeta, EntityPredicate, EntityWrite, FieldKey, UpdatePayload } from './entity.js';
 import type { EngineName } from './querier.js';
 import type { Query, QueryPage, QueryRenderOptions, QuerySearch, QueryUpsert, RelationQuery } from './query.js';
 import type { QueryAggregate, QueryAggregateOp } from './queryAggregate.js';
@@ -377,7 +377,7 @@ export interface SqlQueryDialect {
   insert<E>(
     ctx: QueryContext,
     entity: AbstractType<E>,
-    payload: E | E[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
     returning?: readonly FieldKey<E>[],
   ): readonly SelectTerm[];
 
@@ -396,7 +396,7 @@ export interface SqlQueryDialect {
     ctx: QueryContext,
     entity: AbstractType<E>,
     q: QueryUpsert<E>,
-    payload: E | E[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
     returning?: readonly FieldKey<E>[],
   ): readonly SelectTerm[];
 

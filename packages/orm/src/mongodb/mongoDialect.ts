@@ -42,6 +42,7 @@ import type {
   RelationAggregateSpec,
   DialectFeatures,
   EntityData,
+  UpdatePayload,
   EntityMeta,
   FieldOptions,
   FieldUpdateOp,
@@ -1667,9 +1668,9 @@ export class MongoDialect extends AbstractDialect {
     return value instanceof ObjectId ? value.toHexString() : value;
   }
 
-  public getPersistable<E extends Document>(
+  public getPersistable<E extends Document, R extends EntityData<E> | UpdatePayload<E>>(
     meta: EntityMeta<E>,
-    payload: EntityData<E>,
+    payload: R,
     callbackKey: CallbackKey,
   ): Partial<E> {
     return this.getPersistables(meta, payload, callbackKey)[0];
@@ -1714,9 +1715,9 @@ export class MongoDialect extends AbstractDialect {
     );
   }
 
-  public getPersistables<E extends Document>(
+  public getPersistables<E extends Document, R extends EntityData<E> | UpdatePayload<E>>(
     meta: EntityMeta<E>,
-    payload: EntityData<E> | EntityData<E>[],
+    payload: R | R[],
     callbackKey: CallbackKey,
   ): Partial<E>[] {
     // What `columnOf` refuses, a write has to refuse too.

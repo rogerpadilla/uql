@@ -1,4 +1,5 @@
 import { getContext } from '../context/context.js';
+import type { KeyedRow } from '../entity/metadata/definition.js';
 import type { IndexType } from '../schema/types.js';
 import {
   type AggregateCall,
@@ -7,6 +8,7 @@ import {
   type EntityData,
   type EntityIndexMeta,
   type EntityMeta,
+  type EntityWrite,
   type FieldKey,
   type FieldOptions,
   type FieldUpdateOp,
@@ -76,7 +78,7 @@ export function filterFieldKeys<E>(
 }
 
 /** Whether `key` is a field the caller writes, and `record` provides a defined value for. */
-function isInsertableField<E>(meta: EntityMeta<E>, record: EntityData<E>, key: FieldKey<E>): boolean {
+function isInsertableField<E>(meta: EntityMeta<E>, record: KeyedRow<E>, key: FieldKey<E>): boolean {
   const field = meta.fields[key];
   return !!field && !isDatabaseWritten(field) && record[key] !== undefined;
 }
@@ -86,7 +88,7 @@ function isInsertableField<E>(meta: EntityMeta<E>, record: EntityData<E>, key: F
  * can share. Only the row's own keys: the `onInsert` columns {@link getInsertFieldKeys} appends are a
  * property of the entity, identical for every row, so they cannot tell two rows apart.
  */
-export function insertShapeOf<E>(meta: EntityMeta<E>, record: EntityData<E>): string {
+export function insertShapeOf<E>(meta: EntityMeta<E>, record: KeyedRow<E>): string {
   let shape = '';
   for (const key of getKeys(record)) {
     if (isInsertableField(meta, record, key)) {
@@ -99,7 +101,7 @@ export function insertShapeOf<E>(meta: EntityMeta<E>, record: EntityData<E>): st
 /** Appends `record`'s not-yet-`seen` insertable keys to `keys`. */
 function addInsertFieldKeys<E>(
   meta: EntityMeta<E>,
-  record: EntityData<E>,
+  record: KeyedRow<E>,
   seen: Set<FieldKey<E>>,
   keys: FieldKey<E>[],
 ): void {
@@ -115,7 +117,7 @@ function addInsertFieldKeys<E>(
  * An insert's columns: every record's writable fields in first-seen order, plus every `onInsert` field,
  * whether or not it was filled yet. A record missing one writes its default.
  */
-export function getInsertFieldKeys<E>(meta: EntityMeta<E>, payloads: EntityData<E>[]): FieldKey<E>[] {
+export function getInsertFieldKeys<E>(meta: EntityMeta<E>, payloads: readonly KeyedRow<E>[]): FieldKey<E>[] {
   const seen = new Set<FieldKey<E>>();
   const keys: FieldKey<E>[] = [];
   for (const record of payloads) {
@@ -158,24 +160,35 @@ export function deletionOf<E, O extends QueryOptions>(meta: EntityMeta<E>, opts:
 
 /** What a statement under `opts` does to `meta`'s rows: a delete stamping them is an update, as the database runs it. */
 export function accessOf<E>(meta: EntityMeta<E>, opts: StatementOptions | undefined): EntityAccess {
-  const access = opts?.access ?? 'read';
-  return access === 'delete' && deletionOf(meta, opts ?? {}).stamp ? 'update' : access;
+  return opts?.access === 'delete' && deletionOf(meta, opts).stamp ? 'update' : (opts?.access ?? 'read');
+}
+
+/** Whether an upsert keeps the row it finds as it is: an empty `$update`. Any other upsert updates it. */
+export function keepsFoundRow<E>(q: QueryUpsert<E>): boolean {
+  return q.$update !== undefined && !hasKeys(q.$update);
 }
 
 /**
- * What the row an upsert of `row` finds takes: a copy of `q.$update`, none for `{}`, which leaves it as `DO NOTHING`
- * does, and by default the payload less its key and what it matched on.
+ * What the row an upsert of `row` finds takes: a copy of `q.$update`, else the payload less its key and what it
+ * matched on. A field an update cannot change is refused in `$update`, and left out of the payload's, an insert's too.
  */
-export function foundRowAssigned<E>(
-  meta: EntityMeta<E>,
-  q: QueryUpsert<E>,
-  row: EntityData<E>,
-): UpdatePayload<E> | undefined {
+export function foundRowAssigned<E>(meta: EntityMeta<E>, q: QueryUpsert<E>, row: EntityWrite<E>): UpdatePayload<E> {
   const update = q.$update;
   if (update === undefined) {
     return omitKeys(row, [...meta.ids, ...getKeys(q.$conflict)]);
   }
-  return hasKeys(update) ? { ...update } : undefined;
+  assertUpdatable(meta, update, "an upsert's $update");
+  return { ...update };
+}
+
+/** Refuses an update a caller names that sets an `updatable(false)` field, which the write would drop unseen. */
+export function assertUpdatable<E>(meta: EntityMeta<E>, payload: object, write: string): void {
+  const fixed = getKeys(payload).filter((key) => meta.fields[key]?.updatable === false);
+  if (fixed.length) {
+    throw new UqlUsageError(
+      `${write} names ${fixed.map((key) => `'${key}'`).join(', ')}, which an update cannot change`,
+    );
+  }
 }
 
 /**

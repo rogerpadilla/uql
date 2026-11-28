@@ -415,6 +415,18 @@ export abstract class AbstractQuerierIt<
     });
   }
 
+  /** A found row given only its key, under a `$where` it holds, answers its id and keeps its fields. */
+  async shouldTouchARowAnUpsertsWhereHoldsGivenOnlyItsKey() {
+    const id = await this.querier.insertOne(User, { name: 'kept' });
+
+    const touched = await this.querier.upsertOne(User, { $conflict: { id: true }, $where: { name: 'kept' } }, { id });
+
+    expect([touched, await this.querier.findOneById(User, id, { $select: { name: true } })]).toEqual([
+      id,
+      { name: 'kept' },
+    ]);
+  }
+
   /** The driver's own error, read as it reaches the caller, on every backend MongoDB included. */
   async shouldNameAUniqueViolation() {
     const id = await this.querier.insertOne(User, { name: 'first' });
@@ -3015,10 +3027,7 @@ export abstract class AbstractQuerierIt<
     expect(await this.taxCategoryNames(...pks)).toEqual(['Updated A', 'Updated B']);
   }
 
-  /**
-   * A batch whose rows carry different columns: the `SET` list comes from the whole batch, so a first row
-   * carrying only the conflict column does not turn the statement into `DO NOTHING`.
-   */
+  /** A batch whose rows carry different columns: the `SET` list comes from the whole batch, not its first row. */
   async shouldUpsertManyWithHeterogeneousFieldSets() {
     const pk1 = '507f1f77bcf86cd799439031';
     const pk2 = '507f1f77bcf86cd799439032';

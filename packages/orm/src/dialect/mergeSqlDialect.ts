@@ -1,6 +1,7 @@
 import { getMeta } from '../entity/index.js';
 import type {
   EntityMeta,
+  EntityWrite,
   FieldKey,
   QueryConflictKeys,
   QueryUpsert,
@@ -42,7 +43,7 @@ export abstract class MergeSqlDialect extends AbstractSqlDialect {
     ctx: QueryContext,
     entity: AbstractType<E>,
     q: QueryUpsert<E>,
-    payload: E | E[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
     returning?: readonly FieldKey<E>[],
   ): readonly SelectTerm[] {
     const meta = getMeta(entity);

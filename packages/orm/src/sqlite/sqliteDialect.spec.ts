@@ -17,6 +17,17 @@ import {
 import { sql } from '../util/index.js';
 import { SqliteDialect } from './sqliteDialect.js';
 
+@Entity()
+class OnlyKey {
+  @Field(f.number().autoIncrement()) id?: number;
+}
+
+@Entity()
+class Named {
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.string()) name!: string;
+}
+
 class SqliteDialectSpec extends AbstractSqlDialectSpec {
   /** A boolean stored as an integer. */
   protected override inlineLiterals() {
@@ -195,7 +206,7 @@ class SqliteDialectSpec extends AbstractSqlDialectSpec {
       this.dialect.upsert(
         ctx,
         ItemTag,
-        { $conflict: { id: true } },
+        { $conflict: { id: true }, $update: {} },
         {
           id: '1',
         },
@@ -656,6 +667,18 @@ class SqliteDialectSpec extends AbstractSqlDialectSpec {
         ' AND `measureUnits`.`deletedAt` IS NULL ORDER BY `_uql_sort_name` LIMIT 5) `measureUnits`) `measureUnits`' +
         ' FROM `MeasureUnitCategory` WHERE `MeasureUnitCategory`.`deletedAt` IS NULL',
     );
+  }
+
+  /** An update writing no column still updates, a column set to itself: not the generated key, while there is another. */
+  shouldUpdateNothingAsAColumnSetToItself() {
+    const { sql: statement } = this.exec((ctx) => this.dialect.update(ctx, Named, { $where: { id: 1 } }, {}));
+    expect(statement).toBe('UPDATE `Named` SET `name` = `name` WHERE `id` = ?');
+  }
+
+  /** The generated key, an entity holding no other column. */
+  shouldUpdateNothingAsTheGeneratedKeySetToItself() {
+    const { sql: statement } = this.exec((ctx) => this.dialect.update(ctx, OnlyKey, { $where: { id: 1 } }, {}));
+    expect(statement).toBe('UPDATE `OnlyKey` SET `id` = `id` WHERE `id` = ?');
   }
 }
 

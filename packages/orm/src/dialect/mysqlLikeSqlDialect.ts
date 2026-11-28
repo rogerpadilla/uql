@@ -2,6 +2,7 @@ import { getMeta } from '../entity/index.js';
 import type {
   FieldKey,
   EntityMeta,
+  EntityWrite,
   InsertIdSource,
   Query,
   QueryConflictKeys,
@@ -17,7 +18,7 @@ import type {
   AbstractType,
   TransactionOptions,
 } from '../type/index.js';
-import { textSearchFields } from '../util/index.js';
+import { getKeys, keepsFoundRow, textSearchFields, type WriteScope } from '../util/index.js';
 import { escapeMysqlSqlLiteral } from '../util/sqlLiteral.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import {
@@ -153,7 +154,7 @@ export abstract class MysqlLikeSqlDialect extends AbstractSqlDialect {
     ctx: QueryContext,
     entity: AbstractType<E>,
     q: QueryUpsert<E>,
-    payload: E | E[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
     returning?: readonly FieldKey<E>[],
   ): readonly SelectTerm[] {
     const meta = getMeta(entity);
@@ -161,7 +162,7 @@ export abstract class MysqlLikeSqlDialect extends AbstractSqlDialect {
     const insert = this.buildFragment(ctx, (fragment) => this.appendInsertValues(fragment, entity, payload));
     const { assignments } = this.foundRowUpdate(ctx, entity, entries, q.$where);
     const rows = Array.isArray(payload) ? payload.length : 1;
-    const headerId = assignments ? this.upsertReportedKey(meta, rows) : undefined;
+    const headerId = this.upsertReportedKey(meta, rows);
     // Qualified: where the rows name the key, the new row's alias carries a column of the same name.
     const key = headerId ? `${this.escapedTableName(meta)}.${this.escapedColumnName(meta, headerId)}` : '';
     const assigned = key ? `${key} = LAST_INSERT_ID(${key}), ${assignments}` : assignments;
@@ -211,13 +212,22 @@ export abstract class MysqlLikeSqlDialect extends AbstractSqlDialect {
   }
 
   /**
-   * `insert` on a duplicate key: `ON DUPLICATE KEY UPDATE` with the new row named, or `INSERT IGNORE` where there
-   * is nothing to assign. MySQL matches on any unique key, not just the conflict keys, which it cannot name.
+   * A kept row assigned a conflict key to itself: MySQL has no `DO NOTHING`, and `INSERT IGNORE` turns every error
+   * of the insert into a warning, storing `''` for a `NULL` a `NOT NULL` column refuses. Its update triggers fire.
    */
+  protected override conflictEntries<E>(
+    meta: EntityMeta<E>,
+    q: QueryUpsert<E>,
+    payload: EntityWrite<E> | EntityWrite<E>[],
+    scope?: WriteScope,
+  ): [string, unknown][] {
+    return keepsFoundRow(q)
+      ? this.assigning(meta, [], getKeys(q.$conflict))
+      : super.conflictEntries(meta, q, payload, scope);
+  }
+
+  /** `insert` on a duplicate key, the new row named. MySQL matches on any unique key, not just the conflict keys. */
   private onDuplicateKey(insert: string, assignments: string): string {
-    if (!assignments) {
-      return insert.replace(/^INSERT/, 'INSERT IGNORE');
-    }
     const alias = this.upsertNewRowAlias && ` AS ${this.escapeId(this.upsertNewRowAlias, true)}`;
     return `${insert}${alias ?? ''} ON DUPLICATE KEY UPDATE ${assignments}`;
   }

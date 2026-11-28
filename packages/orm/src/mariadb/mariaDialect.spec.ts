@@ -112,8 +112,11 @@ export class MariaDialectSpec extends MySqlFamilySpec {
   }
 
   shouldUpsertWithNoUpdateFields() {
-    const { sql } = this.exec((ctx) => this.dialect.upsert(ctx, ItemTag, { $conflict: { id: true } }, { id: '123' }));
-    expect(sql).toContain('INSERT IGNORE');
+    const { sql } = this.exec((ctx) =>
+      this.dialect.upsert(ctx, ItemTag, { $conflict: { id: true }, $update: {} }, { id: '123' }),
+    );
+    expect(sql).not.toContain('INSERT IGNORE');
+    expect(sql).toContain('ON DUPLICATE KEY UPDATE `id` = `ItemTag`.`id`');
   }
 
   /** A `VECTOR` column takes a packed float32 blob and rejects the `[1,2,3]` text outright (`Incorrect vector value`). */

@@ -102,7 +102,7 @@ export type QueryConflictKeys<E> = QuerySelect<E, FieldKey<E>, true>;
 /**
  * The rows an upsert writes: a row `$conflict`'s keys find, `{ email: true }`, takes `$update` where it matches `$where`,
  * as `updateMany` reads one, `{ status: ['done', 'failed'] }`, and stays as it is elsewhere; the rest insert. Without
- * `$update` a found row takes the payload less its key and `$conflict`'s; `$update: {}` keeps it as it is.
+ * `$update` a found row takes the payload less its key and `$conflict`'s; `$update: {}` keeps its values.
  */
 export type QueryUpsert<E, Sql = QuerySql, U = UpdateWrite<E, Sql>> = QueryFilter<E, Sql> & {
   readonly $conflict: QueryConflictKeys<E>;

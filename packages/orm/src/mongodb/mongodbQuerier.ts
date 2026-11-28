@@ -39,6 +39,7 @@ import {
   deletionOf,
   foundRowWhere,
   foundRowAssigned,
+  keepsFoundRow,
   hasKeys,
   hasTriggers,
   withDeleted,
@@ -268,6 +269,10 @@ export class MongodbQuerier extends AbstractQuerier implements MongoQuerier {
   ) {
     refuseTriggers(entity);
     const { filter, update } = this.updateOperation(entity, qm.$where, payload, opts);
+    // Nothing to set: MongoDB has no stamps for an update to fire, and refuses an empty pipeline.
+    if (!update.length) {
+      return this.internalCount(entity, { $where: qm.$where }, opts);
+    }
     const { matchedCount } = await this.execute('internalUpdateMany', (session) =>
       this.collection(entity).updateMany(filter, update, { session }),
     );
@@ -280,8 +285,8 @@ export class MongodbQuerier extends AbstractQuerier implements MongoQuerier {
     where: QueryWhere<E> | undefined,
     payload: UpdatePayload<E>,
     opts?: StatementOptions,
-  ): { filter: Filter<E>; update: UpdateFilter<E> } {
-    const persistable = this.dialect.getPersistable(getMeta(entity), payload as E, 'onUpdate');
+  ): { filter: Filter<E>; update: Document[] } {
+    const persistable = this.dialect.getPersistable(getMeta(entity), payload, 'onUpdate');
     return { filter: this.dialect.where(entity, where, opts), update: this.dialect.getUpdateFilter<E>(persistable) };
   }
 
@@ -335,14 +340,21 @@ export class MongodbQuerier extends AbstractQuerier implements MongoQuerier {
       const id = res.upsertedIds[index];
       return id === undefined ? undefined : (this.dialect.fromWireId(id) as WrittenId<E>);
     });
-    const updates: AnyBulkWriteOperation<E>[] = apart
-      ? payload.flatMap((row, index) => {
-          const assigned = reported[index] === undefined && foundRowAssigned(meta, q, row);
-          return assigned
-            ? [{ updateOne: this.updateOperation(entity, foundRowWhere(q, row), assigned, withDeleted()) }]
-            : [];
-        })
-      : [];
+    const updates: AnyBulkWriteOperation<E>[] =
+      apart && !keepsFoundRow(q)
+        ? payload.flatMap((row, index) => {
+            if (reported[index] !== undefined) {
+              return [];
+            }
+            const updateOne = this.updateOperation(
+              entity,
+              foundRowWhere(q, row),
+              foundRowAssigned(meta, q, row),
+              withDeleted(),
+            );
+            return updateOne.update.length ? [{ updateOne }] : [];
+          })
+        : [];
     if (updates.length) {
       await this.execute('upsertMany', (session) => this.collection(entity).bulkWrite(updates, { session }));
     }

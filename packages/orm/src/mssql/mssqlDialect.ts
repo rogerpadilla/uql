@@ -21,13 +21,14 @@ import {
 } from '../dialect/jsonSql.js';
 import { MergeSqlDialect } from '../dialect/mergeSqlDialect.js';
 import { getMeta } from '../entity/index.js';
-import { generatedKeyOf, soleId } from '../entity/metadata/definition.js';
+import { generatedKeyOf, type KeyedRow, soleId } from '../entity/metadata/definition.js';
 import { canonicalToSql, resolveColumnCanonicalType } from '../schema/canonicalType.js';
 import { QuerySql } from '../type/index.js';
 import type {
   FieldKey,
   ReportedWrite,
   EntityMeta,
+  EntityWrite,
   SavepointCommand,
   FieldOptions,
   Query,
@@ -205,7 +206,7 @@ export class MsSqlDialect extends MergeSqlDialect {
   override insert<E>(
     ctx: QueryContext,
     entity: AbstractType<E>,
-    payload: E | E[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
     returning?: readonly FieldKey<E>[],
   ): readonly SelectTerm[] {
     const meta = getMeta(entity);
@@ -229,7 +230,7 @@ export class MsSqlDialect extends MergeSqlDialect {
   }
 
   /** The table to toggle, or nothing when no record writes a key the engine would have generated. */
-  private identityInsertTarget<E>(meta: EntityMeta<E>, payload: E | E[]): string | undefined {
+  private identityInsertTarget<E>(meta: EntityMeta<E>, payload: KeyedRow<E> | KeyedRow<E>[]): string | undefined {
     const idKey = generatedKeyOf(meta);
     if (!idKey) {
       return undefined;
@@ -286,7 +287,7 @@ export class MsSqlDialect extends MergeSqlDialect {
     ctx: QueryContext,
     entity: AbstractType<E>,
     q: QueryUpsert<E>,
-    payload: E | E[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
     returning?: readonly FieldKey<E>[],
   ): readonly SelectTerm[] {
     return this.identityInserted(ctx, getMeta(entity), payload, () => super.upsert(ctx, entity, q, payload, returning));
@@ -330,7 +331,7 @@ export class MsSqlDialect extends MergeSqlDialect {
   private identityInserted<E>(
     ctx: QueryContext,
     meta: EntityMeta<E>,
-    payload: E | E[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
     write: () => readonly SelectTerm[],
   ): readonly SelectTerm[] {
     const identity = this.identityInsertTarget(meta, payload);

@@ -2,6 +2,13 @@
 
 Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix. The area is what the change touches: `http`, `client`, `entity`, `querier`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [0.119.0] - 2026-11-28
+
+- **Breaking (querier):** an update always updates: an upsert whose found row has nothing left to assign, such as a payload of only its conflict keys, and an `updateMany(Entity, q, {})` now update the row, so its stamps, `onUpdate` fields, update triggers and update policies apply, a touch. `updateMany` answers how many rows it matched. Only `$update: {}` keeps a found row's values.
+- **Breaking (querier):** an `updatable(false)` field named in `updateMany`, `updateOneById`, an upsert's `$update` or a trigger's `updateTable` is refused by name, where it was dropped and an upsert kept the row unchanged.
+- **Fixed (mysql, mariadb):** an upsert keeping a found row no longer turns the insert's errors into warnings (`INSERT IGNORE` stored `''` for a `NULL`): it assigns the row its key, which fires its update triggers.
+- The SQL dialects' `insert` and `upsert` take the rows a caller writes (`EntityWrite`), its generated key left out.
+
 ## [0.118.3] - 2026-11-20
 
 - **Fixed (querier):** an insert into a composite primary key leaving a part of it out is refused by name before anything is written, where the database's `NOT NULL` error answered.

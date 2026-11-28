@@ -958,13 +958,13 @@ describe('a write in the body, to another table', () => {
   });
 
   // As `upsertOne` does: a value filled on insert is the new row's, and a row found keeps its own.
-  it('should fill on insert what an upsert inserts, and assign a row it finds none of it', () => {
+  it('should fill on insert what an upsert inserts, and touch a row it finds', () => {
     const statement = render(new PostgresDialect(), {
       on: 'afterInsert',
       run: (newRow) => upsertInto(StateAudit, { $conflict: { postId: true } }, { postId: newRow.id }),
     }).join('\n');
     expect(statement).toContain(
-      `INSERT INTO "StateAudit" ("postId", "state", "at") VALUES (NEW."id", 'open', CURRENT_TIMESTAMP) ON CONFLICT ("postId") DO NOTHING;`,
+      `INSERT INTO "StateAudit" ("postId", "state", "at") VALUES (NEW."id", 'open', CURRENT_TIMESTAMP) ON CONFLICT ("postId") DO UPDATE SET "postId" = "StateAudit"."postId";`,
     );
   });
 
@@ -974,6 +974,20 @@ describe('a write in the body, to another table', () => {
       run: (newRow) => insertInto(UuidAudit, { id: sql`gen_random_uuid()`, postId: newRow.id }),
     }).join('\n');
     expect(statement).toContain('INSERT INTO "UuidAudit" ("id", "postId") VALUES (gen_random_uuid(), NEW."id");');
+  });
+
+  it('should refuse an update setting a field an update cannot change', () => {
+    @Entity({ name: 'FixedAudit' })
+    class FixedAudit {
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(f.number().nullable().updatable(false)) postId?: number | null;
+    }
+    expect(() =>
+      render(new PostgresDialect(), {
+        on: 'afterInsert',
+        run: (newRow) => updateTable(FixedAudit, { $where: { id: 1 } }, { postId: newRow.id }),
+      }),
+    ).toThrow("a trigger's update of 'FixedAudit' names 'postId', which an update cannot change");
   });
 
   it('should refuse a write naming no field', () => {
@@ -1116,12 +1130,13 @@ describe('an upsert in the body, to another table', () => {
     );
   });
 
+  /** MySQL has no `DO NOTHING`: it assigns the row its key, where `INSERT IGNORE` would hide the insert's errors. */
   it('should leave a conflicting row as it is on an empty update', () => {
     expect(render(new PostgresDialect(), tally({})).join('\n')).toContain(
       'VALUES (NEW."id", 1) ON CONFLICT ("postId") DO NOTHING;',
     );
     expect(render(new MySqlDialect(), tally({})).join('\n')).toContain(
-      'INSERT IGNORE INTO `Tally` (`postId`, `count`) VALUES (NEW.`id`, 1);',
+      'INSERT INTO `Tally` (`postId`, `count`) VALUES (NEW.`id`, 1) AS `_uql_new` ON DUPLICATE KEY UPDATE `postId` = `Tally`.`postId`;',
     );
   });
 

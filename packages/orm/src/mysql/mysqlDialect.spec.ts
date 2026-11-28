@@ -3,7 +3,6 @@ import type { JsonUpdateCaseName } from '../dialect/abstractSqlDialect-spec.js';
 import { MySqlFamilySpec } from '../dialect/mysqlFamilyDialect-spec.js';
 import { Computed, Entity, f, Field } from '../entity/index.js';
 import { anyUuid, Company, Coupon, createSpec, Item, MeasureUnitCategory, Reading, User, Tax } from '../test/index.js';
-import type { QueryConflictKeys } from '../type/index.js';
 import { sql } from '../util/sql.js';
 import { MySqlDialect } from './mysqlDialect.js';
 
@@ -157,7 +156,9 @@ export class MySqlDialectSpec extends MySqlFamilySpec {
 
     expect(one.sql).toMatch(/ ON DUPLICATE KEY UPDATE `Coupon`\.`id` = LAST_INSERT_ID\(`Coupon`\.`id`\), `label` = /);
     expect(many.sql).not.toMatch(/LAST_INSERT_ID/);
-    expect(nothing.sql).toMatch(/^INSERT IGNORE INTO /);
+    expect(nothing.sql).toMatch(
+      / ON DUPLICATE KEY UPDATE `Coupon`\.`id` = LAST_INSERT_ID\(`Coupon`\.`id`\), `code` = `Coupon`\.`code`$/,
+    );
   }
 
   shouldThrowForVectorSort() {
@@ -328,27 +329,14 @@ export class MySqlDialectSpec extends MySqlFamilySpec {
     expect(sql).toContain("JSON_REMOVE(JSON_SET(JSON_SET(JSON_REPLACE(COALESCE(`kind`, JSON_OBJECT()), '$.tags'");
     expect(values).toEqual(['"a"', '"b"', '1', 123, '1']);
   }
-  /**
-   * Every non-conflict column is itself a conflict key, so there is nothing to assign and the statement
-   * degrades to `INSERT IGNORE`. This was asserted on the base dialect's spec while the base implemented
-   * MySQL's syntax; it belongs with the family that speaks it.
-   */
+  /** A kept row is assigned its key, never `INSERT IGNORE`, which turns the insert's errors into warnings. */
   shouldUpsertWithNothingToUpdate() {
     const ctx = this.dialect.createContext();
-    const conflictKeys = {
-      id: true,
-      companyId: true,
-      creatorId: true,
-      createdAt: true,
-      updatedAt: true,
-      name: true,
-      email: true,
-      password: true,
-    } satisfies QueryConflictKeys<User>;
 
-    this.dialect.upsert(ctx, User, { $conflict: conflictKeys }, { name: 'John' });
+    this.dialect.upsert(ctx, User, { $conflict: { id: true }, $update: {} }, { name: 'John' });
 
-    expect(ctx.sql).toContain('INSERT IGNORE');
+    expect(ctx.sql).not.toContain('INSERT IGNORE');
+    expect(ctx.sql).toContain('ON DUPLICATE KEY UPDATE `id` = `User`.`id`');
   }
 
   /**

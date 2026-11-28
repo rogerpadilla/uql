@@ -153,6 +153,26 @@ class MongodbQuerierIt extends AbstractQuerierIt<MongodbQuerier> {
     expect(await this.querier.findMany(Ticket, {})).toEqual([{ id }]);
   }
 
+  /** A found document given only its conflict key, under a `$where` it holds, has nothing to set: none is written. */
+  async shouldKeepADocumentAnUpsertsWhereHoldsGivenOnlyItsKey() {
+    const id = await this.querier.insertOne(Ticket, { subject: 'only' });
+
+    const kept = await this.querier.upsertOne(
+      Ticket,
+      { $conflict: { subject: true }, $where: { subject: 'only' } },
+      { subject: 'only' },
+    );
+
+    expect(kept).toBe(id);
+  }
+
+  /** An update of nothing has no stamp to fire here, so it writes nothing, answering the documents it matches. */
+  async shouldAnswerTheDocumentsAnUpdateOfNothingMatches() {
+    await this.querier.insertOne(Ticket, { subject: 'untouched' });
+
+    expect(await this.querier.updateMany(Ticket, { $where: { subject: 'untouched' } }, {})).toBe(1);
+  }
+
   /** The first vector a `$sort` names is lifted into `$vectorSearch`; a second has nothing left to rank it. */
   async shouldRefuseASecondVectorToRankBy() {
     await expect(

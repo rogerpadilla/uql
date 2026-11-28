@@ -6,6 +6,7 @@ import { Computed, Entity, f, Field } from '../entity/index.js';
 import { assertDefined } from '../test/index.js';
 import { sqlPools, syncedPool } from '../test/sqlPools.js';
 import type { PrimaryKey } from '../type/index.js';
+import type { SqlQuerierPool } from '../type/index.js';
 import { currentTimestamp, sql } from '../util/sql.js';
 import { Migrator } from './migrator.js';
 
@@ -73,6 +74,25 @@ class StampNext {
   readonly plus?: number | null;
 }
 
+/** A row keyed, as a pair seen is, by two keys an update cannot change. */
+@Entity({
+  name: 'StampSeen',
+  indexes: (seen, index) => [index([seen.accountId, seen.listingId], { unique: true })],
+})
+class StampSeen {
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.string().updatable(false)) accountId!: string;
+  @Field(f.string().updatable(false)) listingId!: string;
+  @Computed((row) =>
+    f
+      .number()
+      .nullable()
+      .as(sql`1`)
+      .stored(['update']),
+  )
+  readonly touched?: number | null;
+}
+
 /** A code held as text, which a test retypes. */
 @Entity({ name: 'StampRetyped' })
 class StampCoded {
@@ -89,7 +109,7 @@ class StampCoded {
 }
 
 describe.each(sqlPools('test_stamp'))('a stamp on %s', (_name, connect) => {
-  const pool = syncedPool(connect, [StampNote, StampTouch, StampClocks, StampCoded, StampNext, StampHeir]);
+  const pool = syncedPool(connect, [StampNote, StampTouch, StampClocks, StampCoded, StampNext, StampHeir, StampSeen]);
 
   /** Sets `column` of the row `id` in `table` to the SQL `value`, a write uql does not make. */
   const updateAround = (table: string, column: string, value: string, id: PrimaryKey | undefined) => {
@@ -164,6 +184,39 @@ describe.each(sqlPools('test_stamp'))('a stamp on %s', (_name, connect) => {
     expect([inserted, updated]).toEqual([{ body: 'inserted', touched: 1 }, { body: 'updated' }]);
   });
 
+  describe('on a write assigning no column', () => {
+    const $conflict = { accountId: true, listingId: true } as const;
+    const touchedOf = async (id: number) =>
+      (await pool().findOneById(StampSeen, id, { $select: { touched: true } }))?.touched;
+
+    it('should touch a found row on an upsert of its keys alone, keeping its id', async () => {
+      const row = { accountId: 'a', listingId: 'touched' };
+      const id = await pool().upsertOne(StampSeen, { $conflict }, row);
+      const inserted = await touchedOf(id);
+      const again = await pool().upsertOne(StampSeen, { $conflict }, row);
+      expect([inserted, again, await touchedOf(id)]).toEqual([null, id, 1]);
+    });
+
+    it('should touch the rows an update of nothing matches', async () => {
+      const id = await pool().insertOne(StampSeen, { accountId: 'a', listingId: 'updated' });
+      const count = await pool().updateMany(StampSeen, { $where: { id } }, {});
+      expect([count, await touchedOf(id)]).toEqual([1, 1]);
+    });
+
+    it('should refuse an update naming a field an update cannot change, writing nothing', async () => {
+      const id = await pool().insertOne(StampSeen, { accountId: 'a', listingId: 'fixed' });
+      await expect(pool().updateMany(StampSeen, { $where: { id } }, { accountId: 'b' })).rejects.toThrow("'accountId'");
+      expect(await touchedOf(id)).toBe(null);
+    });
+
+    it('should refuse an upsert whose update names a field an update cannot change', async () => {
+      const row = { accountId: 'a', listingId: 'refused' };
+      await expect(pool().upsertOne(StampSeen, { $conflict, $update: { accountId: 'b' } }, row)).rejects.toThrow(
+        "'accountId'",
+      );
+    });
+  });
+
   /** A retype SQLite makes by rebuilding the table, which drops its triggers, so they have to come back on. */
   it('should still stamp once its table is retyped', async () => {
     @Entity({ name: 'StampRetyped' })
@@ -195,3 +248,24 @@ describe.each(sqlPools('test_stamp'))('a stamp on %s', (_name, connect) => {
     expect(await pool().findOneById(StampNote, id, { $select: { touched: true } })).toEqual({ touched: 1 });
   });
 });
+
+/** A row an upsert keeps, `$update: {}`: its update-only stamp stays unset where the engine skips the row. */
+const keepsAFoundRow = (stamp: number | null) => (_name: string, connect: () => SqlQuerierPool) => {
+  const pool = syncedPool(connect, [StampSeen]);
+
+  it('should keep its values on an upsert whose update is empty', async () => {
+    const $conflict = { accountId: true, listingId: true } as const;
+    const row = { accountId: 'a', listingId: 'kept' };
+    const id = await pool().upsertOne(StampSeen, { $conflict, $update: {} }, row);
+    await pool().upsertOne(StampSeen, { $conflict, $update: {} }, row);
+    expect((await pool().findOneById(StampSeen, id, { $select: { touched: true } }))?.touched).toBe(stamp);
+  });
+};
+
+describe.each(sqlPools('test_stamp', 'mysql', 'mariadb'))('a row an upsert keeps on %s', keepsAFoundRow(null));
+
+// No `DO NOTHING` there: the kept row is assigned its key, which fires its update triggers.
+describe.each(sqlPools('test_stamp', 'pglite', 'postgres', 'cockroachdb', 'sqlite', 'mssql'))(
+  'a row an upsert keeps on %s',
+  keepsAFoundRow(1),
+);

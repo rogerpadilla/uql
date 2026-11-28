@@ -1054,8 +1054,8 @@ export abstract class AbstractSqlQuerierSpec implements Spec {
     expect(this.execute.mock.calls[0]?.[0]).toMatch(/^UPDATE `Tag` SET .* RETURNING /);
   }
 
-  /** A payload writing no column sends no `UPDATE`: `returning` reports the rows it names, read as they are. */
-  async shouldReturnTheRowsAnUpdateWritingNothingNames() {
+  /** A payload writing no column still updates, a column set to itself, and `returning` reports the rows it names. */
+  async shouldTouchAndReturnTheRowsAnUpdateWritingNothingNames() {
     await this.querier.insertOne(Coupon, { code: 'a', label: 'kept' });
     this.execute.mockClear();
 
@@ -1063,7 +1063,7 @@ export abstract class AbstractSqlQuerierSpec implements Spec {
 
     expect(named).toEqual([{ label: 'kept' }]);
     expect(this.execute.mock.calls.map(([query]) => query)).toEqual([
-      'SELECT `label`, `id` FROM `Coupon` WHERE `code` = ?',
+      'UPDATE `Coupon` SET `code` = `code` WHERE `code` = ? RETURNING `label`, `id`',
     ]);
     expect(this.execute).toHaveBeenCalledTimes(1);
   }

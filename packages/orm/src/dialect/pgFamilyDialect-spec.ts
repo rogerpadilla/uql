@@ -685,7 +685,7 @@ export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
       this.dialect.upsert(
         ctx,
         ItemTag,
-        { $conflict: { id: true } },
+        { $conflict: { id: true }, $update: {} },
         {
           id: '1',
         },
@@ -708,7 +708,7 @@ export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
       ),
     );
     expect(statement).toBe(
-      `INSERT INTO "ItemTag" ("itemId", "tagId", "id") VALUES ($1, $2, $3) ON CONFLICT ("itemId", "tagId") DO NOTHING`,
+      `INSERT INTO "ItemTag" ("itemId", "tagId", "id") VALUES ($1, $2, $3) ON CONFLICT ("itemId", "tagId") DO UPDATE SET "itemId" = "ItemTag"."itemId"`,
     );
     expect(values).toEqual(['1', '2', anyUuid]);
   }
@@ -740,6 +740,7 @@ export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
         {
           id: '1',
           name: 'Some Item',
+          // @ts-expect-error: a computed field is read, never written
           tagsCount: 5,
         },
       ),

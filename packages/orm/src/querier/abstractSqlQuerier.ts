@@ -652,7 +652,7 @@ export abstract class AbstractSqlQuerier<Tx extends TransactionHandle = Transact
           this.dialect.insert(
             ctx,
             entity,
-            indexes.map((index) => rows[index] as E),
+            indexes.map((index) => rows[index]),
             keys,
           ),
       ),
@@ -804,11 +804,11 @@ export abstract class AbstractSqlQuerier<Tx extends TransactionHandle = Transact
   ): { indexes: number[]; reports: boolean }[] {
     const meta = getMeta(entity);
     return groupByInsertShape(meta, payload).flatMap((group) => {
-      const { binds, assigns } = this.dialect.upsertAssignments(entity, q, payload[group[0]]);
+      const binds = this.dialect.upsertAssignmentBinds(entity, q, payload[group[0]]);
       const chunks = chunkWithinLimits(meta, payload, group, this.dialect.maxBindValues - binds);
       return chunks.map((indexes) => ({
         indexes,
-        reports: assigns && this.dialect.upsertReportedKey(meta, indexes.length) !== undefined,
+        reports: this.dialect.upsertReportedKey(meta, indexes.length) !== undefined,
       }));
     });
   }

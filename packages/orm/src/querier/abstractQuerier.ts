@@ -59,7 +59,6 @@ import {
   clone,
   entityName,
   fillOnFields,
-  filterFieldKeys,
   getKeys,
   accessOf,
   deletionOf,
@@ -81,7 +80,9 @@ import {
   runHooks,
   someKey,
   targetJoins,
+  assertUpdatable,
   foundRowAssigned,
+  keepsFoundRow,
   whereAnd,
   whereIds,
   whereKeysIn,
@@ -326,11 +327,6 @@ export type ReportingWrites = {
     keys: readonly FieldKey<E>[],
   ): Promise<(E | undefined)[]>;
 };
-
-/** Whether an update of `row` writes a column, its `onUpdate` fills included: one that writes none sends nothing. */
-function writesColumns<E>(meta: EntityMeta<E>, row: UpdatePayload<E>): boolean {
-  return filterFieldKeys(meta, row, 'onUpdate').length > 0;
-}
 
 /** `row` with only the fields `keys` names. */
 function pickFields<E>(row: E, keys: readonly FieldKey<E>[]): Partial<E> {
@@ -1101,6 +1097,7 @@ export abstract class AbstractQuerier implements Querier {
   ): Promise<number | Partial<E>[]> {
     const meta = writableMeta(entity);
     assertNamesRows(entity, 'updateMany', q, opts);
+    assertUpdatable(meta, payload, 'an update');
     const { returning, ...given } = opts ?? {};
     const rest: StatementOptions = { ...given, access: 'update' };
     const keys = returnedKeys(meta, returning);
@@ -1126,10 +1123,7 @@ export abstract class AbstractQuerier implements Querier {
     return reporting(payload) ? write() : this.atomically(write);
   }
 
-  /**
-   * An update of one statement reporting the rows it wrote. A row writing no column writes nothing, so the rows
-   * it names are read instead.
-   */
+  /** An update of one statement reporting the rows it wrote. */
   private async updateReturning<E extends object>(
     writes: ReportingWrites,
     entity: Type<E>,
@@ -1142,10 +1136,7 @@ export abstract class AbstractQuerier implements Querier {
     const read = [...keys, ...meta.ids];
     const held = await this.prepareUpdate(entity, row);
     const rows = await held(
-      () =>
-        writesColumns(meta, row)
-          ? writes.update(entity, q, row, opts, read)
-          : this.internalFindMany(entity, { ...q, $select: keySet(read) }, opts),
+      () => writes.update(entity, q, row, opts, read),
       (written) => written.map((it) => idOf(meta, it)),
     );
     return this.returned(entity, rows, keys);
@@ -1192,18 +1183,18 @@ export abstract class AbstractQuerier implements Querier {
       row[lockKey] = lock.next as E[FieldKey<E>];
       const id = idOf(meta, { ...q.$where });
       const changed = (count: number) => (count ? [id] : []);
-      const changes = await held(() => this.updateColumns(entity, lock.q, row, opts, 0), changed, [id]);
+      const changes = await held(() => this.internalUpdateMany(entity, lock.q, row, opts), changed, [id]);
       return changes || this.throwStaleVersion(entity, lockKey, q, lock.expected, opts);
     }
     if (!settles && !settled && !held.reads) {
-      return this.updateColumns(entity, q, row, opts, 0);
+      return this.internalUpdateMany(entity, q, row, opts);
     }
     const write = async (ids: EntityId<E>[]) => {
       if (!ids.length) {
         return 0;
       }
       const changes = await this.writeBatches(ids, meta.ids.length, (batch) =>
-        this.updateColumns(entity, { $where: whereIds(meta, batch) }, row, opts, batch.length),
+        this.internalUpdateMany(entity, { $where: whereIds(meta, batch) }, row, opts),
       );
       for (const relKey of relKeys) {
         await this.replaceChildren(entity, relKey, ids, row[relKey]);
@@ -1255,17 +1246,6 @@ export abstract class AbstractQuerier implements Querier {
     await this.writeHeldReferences(entity, [row]);
     fillOnFields(meta, [row], 'onUpdate');
     return this.guarded(entity, [row], 'update');
-  }
-
-  /** The UPDATE, skipped where the payload writes no column, reporting `unwritten` instead. */
-  private async updateColumns<E extends object>(
-    entity: Type<E>,
-    q: QuerySearch<E>,
-    row: UpdatePayload<E>,
-    opts: StatementOptions | undefined,
-    unwritten: number,
-  ): Promise<number> {
-    return writesColumns(getMeta(entity), row) ? this.internalUpdateMany(entity, q, row, opts) : unwritten;
   }
 
   /**
@@ -1608,24 +1588,21 @@ export abstract class AbstractQuerier implements Querier {
     return this.atomically(async () => {
       const found = await this.rowsByConflict(entity, q.$conflict, rows, meta.ids);
       const ids = found.map((row) => row && idOf(meta, row));
-      for (const [index, row] of rows.entries()) {
+      for (const [index, row] of keepsFoundRow(q) ? [] : rows.entries()) {
         const id = ids[index];
         if (id === undefined) {
           continue;
         }
-        const assigned = foundRowAssigned(meta, q, row);
-        if (assigned) {
-          const $where = q.$where ? whereAnd(whereIds(meta, id), [q.$where]) : whereIds(meta, id);
-          await this.updateRows(entity, { $where }, assigned, UPDATING_DELETED, meta.version).catch(
-            (error: unknown) => {
-              // Still at its version, so its `$where` excluded it: kept, as an unversioned row is.
-              if (q.$where && error instanceof UqlOptimisticLockError && error.actual === error.expected) {
-                return 0;
-              }
-              throw error;
-            },
-          );
-        }
+        const $where = q.$where ? whereAnd(whereIds(meta, id), [q.$where]) : whereIds(meta, id);
+        await this.updateRows(entity, { $where }, foundRowAssigned(meta, q, row), UPDATING_DELETED, meta.version).catch(
+          (error: unknown) => {
+            // Still at its version, so its `$where` excluded it: kept, as an unversioned row is.
+            if (q.$where && error instanceof UqlOptimisticLockError && error.actual === error.expected) {
+              return 0;
+            }
+            throw error;
+          },
+        );
       }
       const inserts = rows.filter((_, index) => ids[index] === undefined);
       if (inserts.length) {

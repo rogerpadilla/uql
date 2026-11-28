@@ -29,7 +29,10 @@ import {
   parseGroupMap,
   textSearchFields,
   deletionOf,
+  accessOf,
+  assertUpdatable,
   foundRowAssigned,
+  keepsFoundRow,
 } from './dialect.util.js';
 import { withDeleted } from './filters.util.js';
 import { sql } from './sql.js';
@@ -655,12 +658,37 @@ describe('foundRowAssigned', () => {
     expect(foundRowAssigned(meta, { $conflict: { code: true } }, row)).toEqual({ name: 'n' });
   });
 
-  it('should assign a copy of the update, and nothing for an empty one', () => {
+  it('should assign a copy of the update', () => {
     const update = { name: 'u' };
 
     expect(foundRowAssigned(meta, { $conflict: { code: true }, $update: update }, row)).not.toBe(update);
     expect(foundRowAssigned(meta, { $conflict: { code: true }, $update: update }, row)).toEqual(update);
-    expect(foundRowAssigned(meta, { $conflict: { code: true }, $update: {} }, row)).toBeUndefined();
+  });
+
+  it('should refuse an update naming a field an update cannot change', () => {
+    @Entity()
+    class Fixed {
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(f.string().updatable(false)) code?: string;
+      @Field(f.string().updatable(false)) kind?: string;
+      @Field(f.string()) name?: string;
+    }
+    const fixed = getMeta(Fixed);
+
+    expect(() => assertUpdatable(fixed, { code: 'c', kind: 'k', name: 'n' }, 'an update')).toThrow(
+      "an update names 'code', 'kind', which an update cannot change",
+    );
+    expect(() => assertUpdatable(fixed, { name: 'n' }, 'an update')).not.toThrow();
+  });
+
+  it('should read a statement given no options as a read', () => {
+    expect(accessOf(getMeta(User), undefined)).toBe('read');
+  });
+
+  it('should keep a found row only for an empty update', () => {
+    expect(keepsFoundRow({ $conflict: { code: true }, $update: {} })).toBe(true);
+    expect(keepsFoundRow({ $conflict: { code: true } })).toBe(false);
+    expect(keepsFoundRow({ $conflict: { code: true }, $update: { name: 'u' } })).toBe(false);
   });
 });
 

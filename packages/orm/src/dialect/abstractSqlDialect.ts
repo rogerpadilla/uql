@@ -1,6 +1,6 @@
 import { underNoCaller } from '../context/context.js';
 import { fieldOf, getMeta, relationOf } from '../entity/index.js';
-import { generatedKeyOf, soleId, valueFieldOf } from '../entity/metadata/definition.js';
+import { generatedKeyOf, type KeyedRow, soleId, valueFieldOf } from '../entity/metadata/definition.js';
 import { materializedView, queriedView } from '../entity/metadata/lookup.js';
 import {
   type AggregateCall,
@@ -8,10 +8,10 @@ import {
   type SavepointCommand,
   type DdlRenderOptions,
   COUNT_RESULT_KEY,
-  type EntityData,
   type IdKey,
   type EntityMeta,
   type EntityWhereMeta,
+  type EntityWrite,
   type FieldKey,
   type FieldMeta,
   type FieldOptions,
@@ -76,6 +76,8 @@ import { utcTimestamp } from '../util/date.js';
 import {
   aggregatedColumn,
   ancestorPaths,
+  fieldKeys,
+  isDatabaseWritten,
   isExactDecimal,
   isInlinedExpression,
   jsonPathKeys,
@@ -92,7 +94,9 @@ import {
   fillOnFields,
   hasTriggers,
   type WriteScope,
+  assertUpdatable,
   foundRowAssigned,
+  keepsFoundRow,
   filterFieldKeys,
   getInsertFieldKeys,
   getKeys,
@@ -209,7 +213,7 @@ type PersistKind = 'plain' | 'json' | 'vector';
 /** What {@link AbstractSqlDialect.insertShape} resolves once for a write, indexed in step. */
 type InsertShape<E> = {
   readonly meta: EntityMeta<E>;
-  readonly payloads: EntityData<E>[];
+  readonly payloads: KeyedRow<E>[];
   readonly keys: FieldKey<E>[];
   readonly fields: (FieldOptions | undefined)[];
   readonly columns: string[];
@@ -2102,7 +2106,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
   insert<E>(
     ctx: QueryContext,
     entity: AbstractType<E>,
-    payload: E | E[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
     returning?: readonly FieldKey<E>[],
   ): readonly SelectTerm[] {
     if (returning) {
@@ -2143,7 +2147,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
   protected appendInsertValues<E>(
     ctx: QueryContext,
     entity: AbstractType<E>,
-    payload: E | E[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
     /** Spliced between the target and its rows; see {@link returningPosition}. */
     afterTarget = '',
   ): void {
@@ -2162,7 +2166,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
   }
 
   /** The columns an insert writes and the rows it writes, resolved once, and shared with a `MERGE`'s row source. */
-  protected insertShape<E>(entity: AbstractType<E>, payload: E | E[]): InsertShape<E> {
+  protected insertShape<E>(entity: AbstractType<E>, payload: EntityWrite<E> | EntityWrite<E>[]): InsertShape<E> {
     const meta = getMeta(entity);
     const payloads = fillOnFields(meta, payload, 'onInsert');
     const keys = getInsertFieldKeys(meta, payloads);
@@ -2227,7 +2231,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     const meta = getMeta(entity);
     return this.reportedWrite(ctx, entity, returning, 'update', (afterTarget) => {
       ctx.append(`UPDATE ${this.escapedTableName(meta)} SET `);
-      this.appendAssignments(ctx, meta, this.updateEntries(meta, payload));
+      this.appendAssignments(ctx, meta, this.assigning(meta, this.updateEntries(meta, payload)));
       ctx.append(afterTarget && ` ${afterTarget}`);
       this.search(ctx, entity, q, opts);
     });
@@ -2241,6 +2245,24 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
   ): [string, unknown][] {
     const [filled] = fillOnFields(meta, payload, 'onUpdate', scope);
     return filterFieldKeys(meta, filled, 'onUpdate').map((key) => [key, filled[key]]);
+  }
+
+  /**
+   * `entries`, or for none a column set to itself: an update writing no column still updates, so its stamps and
+   * triggers fire. One of `preferred` first, then a key; the generated key last, which SQL Server refuses to set.
+   */
+  protected assigning<E>(
+    meta: EntityMeta<E>,
+    entries: [string, unknown][],
+    preferred: readonly FieldKey<E>[] = [],
+  ): [string, unknown][] {
+    if (entries.length) {
+      return entries;
+    }
+    const generated = generatedKeyOf(meta);
+    const columns = [...preferred, ...meta.ids, ...fieldKeys(meta, (field) => !isDatabaseWritten(field))];
+    const key = columns.find((column) => column !== generated) ?? columns[0];
+    return [[key, columnRef(meta.entity, key)]];
   }
 
   /**
@@ -2361,7 +2383,8 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
       );
     }
     if (write.kind === 'update') {
-      const entries = this.triggerUpdateEntries(meta, write.set);
+      assertUpdatable(meta, write.set, `a trigger's update of '${meta.name}'`);
+      const entries = this.assigning(meta, this.triggerUpdateEntries(meta, write.set));
       this.refuseAccumulating(meta, entries, rows);
       ctx.append(`UPDATE ${table} SET `);
       this.appendAssignments(ctx, meta, entries);
@@ -2482,7 +2505,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     ctx: QueryContext,
     entity: AbstractType<E>,
     q: QueryUpsert<E>,
-    payload: E | E[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
     returning?: readonly FieldKey<E>[],
   ): readonly SelectTerm[] {
     const meta = getMeta(entity);
@@ -2493,18 +2516,11 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     });
   }
 
-  /**
-   * What an upsert of rows shaped as `row` assigns a row it finds: the values its assignments bind once per
-   * statement beside its rows, and whether there are any, where none is `DO NOTHING`, which skips that row.
-   */
-  upsertAssignments<E>(
-    entity: AbstractType<E>,
-    q: QueryUpsert<E>,
-    row: E,
-  ): { readonly binds: number; readonly assigns: boolean } {
+  /** The values what an upsert of rows shaped as `row` assigns a row it finds binds, once per statement beside its rows. */
+  upsertAssignmentBinds<E>(entity: AbstractType<E>, q: QueryUpsert<E>, row: EntityWrite<E>): number {
     const ctx = this.createContext();
-    const { assignments } = this.conflictUpdate(ctx, entity, q, row);
-    return { binds: ctx.values.length, assigns: assignments !== '' };
+    this.conflictUpdate(ctx, entity, q, row);
+    return ctx.values.length;
   }
 
   /** What a row an upsert finds takes, {@link conflictEntries}, under `q.$where`. */
@@ -2512,7 +2528,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     ctx: QueryContext,
     entity: AbstractType<E>,
     q: QueryUpsert<E>,
-    payload: E | E[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
   ): ConflictUpdate {
     return this.foundRowUpdate(ctx, entity, this.conflictEntries(getMeta(entity), q, payload), q.$where);
   }
@@ -2525,21 +2541,24 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
   protected conflictEntries<E>(
     meta: EntityMeta<E>,
     q: QueryUpsert<E>,
-    payload: EntityData<E> | EntityData<E>[],
+    payload: EntityWrite<E> | EntityWrite<E>[],
     scope: WriteScope = 'statement',
   ): [string, unknown][] {
-    const row = Array.isArray(payload) ? payload[0] : payload;
-    const assigned = foundRowAssigned(meta, q, row);
-    if (!assigned) {
+    if (keepsFoundRow(q)) {
       return [];
     }
-    if (q.$update) {
-      return scope === 'trigger' ? this.triggerUpdateEntries(meta, assigned) : this.updateEntries(meta, assigned);
-    }
-    const matched = new Set<string>([...meta.ids, ...getKeys(q.$conflict)]);
-    return this.updateEntries(meta, assigned, scope).flatMap(([key, value]): [string, unknown][] =>
-      matched.has(key) ? [] : [[key, Object.hasOwn(row, key) ? this.incoming(meta, key) : value]],
-    );
+    const conflict = getKeys(q.$conflict);
+    const row = Array.isArray(payload) ? payload[0] : payload;
+    const assigned = foundRowAssigned(meta, q, row);
+    const matched = new Set<string>([...meta.ids, ...conflict]);
+    const entries = q.$update
+      ? scope === 'trigger'
+        ? this.triggerUpdateEntries(meta, assigned)
+        : this.updateEntries(meta, assigned)
+      : this.updateEntries(meta, assigned, scope).flatMap(([key, value]): [string, unknown][] =>
+          matched.has(key) ? [] : [[key, Object.hasOwn(row, key) ? this.incoming(meta, key) : value]],
+        );
+    return this.assigning(meta, entries, conflict);
   }
 
   /**

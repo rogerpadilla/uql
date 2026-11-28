@@ -305,6 +305,17 @@ describe.each(engines)('native policies on %s', (_engine, owned, held, grant, su
     });
   });
 
+  it("should refuse an upsert of keys alone onto another tenant's row, in the database", async () => {
+    const id = await asTenant(2, () => app.insertOne(NpNote, { title: 'theirs' }));
+
+    const refused = await refusal(asTenant(1, () => app.upsertMany(NpNote, { $conflict: { id: true } }, [{ id }])));
+
+    expect(queryErrorKind(refused)).toBe('security');
+    expect(await asTenant(2, () => app.findOneById(NpNote, id, { $select: { title: true } }))).toEqual({
+      title: 'theirs',
+    });
+  });
+
   it('should stream a tenant its own rows alone, its context bound in the transaction', async () => {
     await asTenant(1, () => app.insertOne(NpNote, { title: 'stream-1' }));
     await asTenant(2, () => app.insertOne(NpNote, { title: 'stream-2' }));

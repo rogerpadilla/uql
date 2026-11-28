@@ -41,7 +41,7 @@ That is the whole install, `pg` swapped for your database's driver: `mysql2`, `m
   </picture>
 </a>
 
-The compiler catches each of those, with no codegen: the entity classes are the schema. Try the editor [on the home page](https://uql-orm.dev).
+The compiler catches each of those, with no codegen: the entities are the schema. Try the editor [on the home page](https://uql-orm.dev).
 
 ## How it fits together
 
@@ -49,43 +49,18 @@ The compiler catches each of those, with no codegen: the entity classes are the 
 
 ```ts
 // entities.ts
-import { Entity, f, Field, ManyToOne, OneToMany } from 'uql-orm';
-
-@Entity()
-export class User {
-  @Field(f.number().autoIncrement())
-  id?: number;
-
-  @Field(f.string().unique())
-  email!: string;
-
-  @OneToMany(() => Post, { mappedBy: (post) => post.author })
-  posts?: Post[];
-}
-
-@Entity()
-export class Post {
-  @Field(f.number().autoIncrement())
-  id?: number;
-
-  @Field(f.string())
-  title!: string;
-
-  @Field(f.number().nullable())
-  likes?: number | null;
-
-  @Field(f.references(() => User).nullable())
-  authorId?: number | null;
-
-  @ManyToOne(() => User, { references: (post) => post.authorId })
-  author?: User;
-}
-```
-
-Or declare one as data, its row type derived:
-
-```ts
 import { defineEntity, f } from 'uql-orm';
+
+export const User = defineEntity({
+  name: 'User',
+  fields: {
+    id: f.number().autoIncrement(),
+    email: f.string().unique(),
+  },
+}).relations((rel) => ({
+  posts: () => rel.oneToMany(Post, { mappedBy: (post) => post.author }),
+}));
+export interface User extends InstanceType<typeof User> {}
 
 export const Post = defineEntity({
   name: 'Post',
@@ -98,10 +73,10 @@ export const Post = defineEntity({
 }).relations((rel) => ({
   author: () => rel.manyToOne(User, { references: (post) => post.authorId }),
 }));
-
-// One name for the entity and its rows, as a class has: a function takes `post: Post`, and hovers and errors print `Post`.
 export interface Post extends InstanceType<typeof Post> {}
 ```
+
+Or as [classes with standard TC39 decorators](https://uql-orm.dev/entities/basic).
 
 ### 2. A pool, and the migrations it drives
 
@@ -148,7 +123,7 @@ The same queries run from the browser too: [serve them over HTTP, tRPC or oRPC](
 
 - **One API, everywhere it runs.** PostgreSQL, PGlite, CockroachDB, MySQL, MariaDB, MSSQL, SQLite, Turso, libSQL, Neon, Cloudflare D1, Bun's native SQL and MongoDB. The same code on Node 22.18+, Bun, [Cloudflare Workers](https://uql-orm.dev/cloudflare-d1), [AWS Lambda and Vercel](https://uql-orm.dev/serverless), and [the browser](https://uql-orm.dev/browser), with no native binaries on the `fetch`-based drivers.
 - **Type-safe to the leaf, nothing to generate.** Every key is checked against your entity, down into populated relations and [JSON/JSONB](https://uql-orm.dev/querying/json) dot-paths, so `$like` on a numeric column is a compile error. No `.prisma` file, no generated client.
-- **Decorators or plain data, your call.** An entity is a class with [standard TC39 decorators](https://uql-orm.dev/entities/basic), or plain data via [`defineEntity`](https://uql-orm.dev/entities/define-entity). Both are typed the same and mix in one project.
+- **Plain data or decorators.** Declare entities with [`defineEntity`](https://uql-orm.dev/entities/define-entity), which needs no decorator transform, or as classes with [standard TC39 decorators](https://uql-orm.dev/entities/basic). Both are typed the same and mix in one project.
 - **Light.** Zero runtime dependencies and every dialect in one package, yet `uql-orm/postgres` is about 55 kB gzipped. See [what we deleted to get there](https://uql-orm.dev/blog/zero-dependencies).
 - **The hard things are built in.** [Semantic and vector search](https://uql-orm.dev/ai-semantic-search), [row-level policies](https://uql-orm.dev/multi-tenancy) holding every read and write on every engine, or enforced by Postgres's own row-level security, [soft-delete with restore](https://uql-orm.dev/entities/soft-delete), [views](https://uql-orm.dev/entities/views) typed by their query and held by their source's policies, [streaming](https://uql-orm.dev/querying/streaming), and [drift checks](https://uql-orm.dev/migrations) that catch a database that no longer matches.
 - **SQL when you need it.** [`sql()`](https://uql-orm.dev/querying/raw-sql) fits anywhere a value or a field goes, [computed fields](https://uql-orm.dev/entities/computed-fields) are SQL you can filter and sort on, and a migration can be plain SQL.

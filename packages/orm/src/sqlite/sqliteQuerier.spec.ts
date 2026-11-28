@@ -128,6 +128,23 @@ describe('insertMany id semantics', () => {
     await querier.release();
   });
 
+  /** A touch is an update, so a row of another tenant is refused as one, not kept unseen as `DO NOTHING` kept it. */
+  it("should refuse an upsert of keys alone onto another tenant's row, leaving it as it was", async () => {
+    const querier = new SqliteQuerier(new BetterSqlite3(':memory:'), new SqliteDialect());
+    await querier.run(sql.text('CREATE TABLE `TenantNote` (`id` TEXT PRIMARY KEY, `tenantId` TEXT, `title` TEXT)'));
+    await withContext({ tenantCode: 'u' }, () => querier.insertOne(TenantNote, { id: 'a', title: 'theirs' }));
+
+    const touch = withContext({ tenantCode: 't' }, () =>
+      querier.upsertMany(TenantNote, { $conflict: { id: true } }, [{ id: 'a' }]),
+    );
+
+    await expect(touch).rejects.toThrow();
+    expect(
+      await withContext({ tenantCode: 'u' }, () => querier.findOneById(TenantNote, 'a', { $select: { title: true } })),
+    ).toEqual({ title: 'theirs' });
+    await querier.release();
+  });
+
   it('should refuse native policies on an engine holding no row to one itself', () => {
     expect(() => new SqliteQuerierPool(':memory:', {}, { policies: 'native' })).toThrow(
       'SQLite holds no row to a policy itself: leave policies unset, for uql to hold them',

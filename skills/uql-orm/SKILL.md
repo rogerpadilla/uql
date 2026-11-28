@@ -150,17 +150,39 @@ export const Book = defineEntity({
 ### Views
 
 ```ts
-import { defineView } from 'uql-orm';
+import { defineEntity, defineView, f } from 'uql-orm';
+
+export const Customer = defineEntity({
+  name: 'Customer',
+  fields: {
+    id: f.number().autoIncrement(),
+    name: f.string(),
+  },
+});
+export interface Customer extends InstanceType<typeof Customer> {}
+
+export const Order = defineEntity({
+  name: 'Order',
+  fields: {
+    id: f.number().autoIncrement(),
+    customerId: f.number(),
+    total: f.number(),
+    status: f.enum(['open', 'paid']),
+  },
+});
+export interface Order extends InstanceType<typeof Order> {}
 
 export const CustomerTotals = defineView({
   name: 'CustomerTotals',
   from: () => Order,
   aggregate: {
     $group: { customerId: true },
-    $select: { spent: { $sum: { total: true } } },
+    $select: { orders: { $count: '*' }, spent: { $sum: { total: true } } },
     $where: { status: 'paid' },
   },
-}).relations((rel) => ({ customer: () => rel.manyToOne(Customer, { references: (row) => row.customerId }) }));
+}).relations((rel) => ({
+  customer: () => rel.manyToOne(Customer, { references: (row) => row.customerId }),
+}));
 
 export const OpenOrder = defineView({ name: 'OpenOrder', from: () => Order, find: { $where: { status: 'open' } } });
 ```
@@ -260,7 +282,8 @@ const users = await pool.findMany(User, {
 ### Writes
 
 - Without options, inserts and upserts resolve to ids, updates and deletes to a count. A last argument `{ returning: { id: true } }` resolves to those rows instead, `{ returning: true }` to every field a read returns.
-- `upsertOne(Entity, { $conflict: { email: true }, $where?, $update? }, row)`: a conflicting row matching `$where` takes `$update` (an update payload; `{}` keeps it as it is), else the payload but keeping its own key; one not matching stays as it is. SQL in `$update` reads the found row through `refs(Entity)`, no alias: ``{ uses: sql`${query.uses} + 1` }`` with `const query = refs(SearchQuery)`. `upsertInto` in a trigger takes the same query. On MySQL and MariaDB, a `$where` may read only one column the update sets.
+- `upsertOne(Entity, { $conflict: { email: true }, $where?, $update? }, row)`: a conflicting row matching `$where` takes `$update` (an update payload naming no `updatable(false)` field; `{}` keeps it as it is, but for its update triggers and stamps on MySQL and MariaDB, which have no `DO NOTHING`), else the payload but keeping its own key; one not matching stays as it is. A found row it updates is updated even when nothing is left to assign, as a payload of only the conflict keys leaves: its stamps and `onUpdate` fields fire and update policies hold it, a touch. SQL in `$update` reads the found row through `refs(Entity)`, no alias: ``{ uses: sql`${query.uses} + 1` }`` with `const query = refs(SearchQuery)`. `upsertInto` in a trigger takes the same query. On MySQL and MariaDB, a `$where` may read only one column the update sets.
+- An update writing no column, `updateMany(Entity, q, {})`, still updates the rows it matches, firing their stamps, `onUpdate` fields and triggers. An update naming an `updatable(false)` field is refused; a save or an upsert's own payload, which may insert, leaves it out of the update.
 - `updateMany` and `deleteMany` that name no rows (no `$where` holding a value, no `$limit`) throw. Pass `{ unfiltered: true }` to mean the whole table.
 - Update operators: `{ stock: { $inc: -1 } }` or `$mul`, with NULL counted as 0. A guard in `$where` (`stock: { $gte: 1 }`) makes a decrement race-safe. JSON fields take `$pull`, `$set`, `$push`, `$addToSet`, then `$unset`, applied in that order; `$set` and `$unset` take dotted paths and create parents: `settings: { $set: { 'billing.plan': 'pro' } }`.
 
