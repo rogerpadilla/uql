@@ -319,9 +319,9 @@ export class MongodbQuerier extends AbstractQuerier implements MongoQuerier {
     payload: E[],
   ): Promise<(WrittenId<E> | undefined)[]> {
     refuseTriggers(entity);
-    // A found document is updated apart from the insert when the upsert has an update of its own, as `$setOnInsert`
-    // and `$inc` on one field conflict in one operation, or a `$where`. The two batches are not atomic on their own:
-    // a transaction the caller opens makes them so.
+    // A found document is updated apart from the insert when the upsert names an `$update`, its own or `false`, as
+    // `$setOnInsert` and `$inc` on one field conflict in one operation, or a `$where`. The two batches are not atomic
+    // on their own: a transaction the caller opens makes them so.
     const apart = q.$update !== undefined || q.$where !== undefined;
     const meta = getMeta(entity);
     const { $conflict } = q;

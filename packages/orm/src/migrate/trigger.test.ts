@@ -435,7 +435,7 @@ describe.each(TRIGGER_POOLS.filter(([, , { features }]) => features.triggers.def
       on: 'afterInsert',
       name: 'first',
       run: (newRow) =>
-        upsertInto(TgFirst, { $conflict: { sku: true }, $update: {} }, { sku: newRow.sku, qty: newRow.qty }),
+        upsertInto(TgFirst, { $conflict: { sku: true }, $update: false }, { sku: newRow.sku, qty: newRow.qty }),
     }),
   ],
 })
@@ -470,7 +470,7 @@ describe.each(TRIGGER_POOLS)('an upsert in a trigger on %s', (_engine, connect) 
     expect(await qtyOf(TgLast, 'a')).toEqual([5]);
   });
 
-  it('should leave a conflicting row as it is on an empty update', async () => {
+  it('should leave a conflicting row as it is on an upsert taking no update', async () => {
     await pool().insertOne(TgSale, { sku: 'b', qty: 1 });
     await pool().insertOne(TgSale, { sku: 'b', qty: 5 });
     expect(await qtyOf(TgFirst, 'b')).toEqual([1]);

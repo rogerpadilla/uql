@@ -622,9 +622,13 @@ function rewriteUpsertCall(call: ts.CallExpression, ctx: Context): void {
   });
 }
 
-/** The parts of an upsert's query naming `update` as its `$update`: the old conflict map wrapped, a literal extended, else spread. */
+/**
+ * The parts of an upsert's query naming `update` as its `$update`: the old conflict map wrapped, a literal extended, else
+ * spread. An empty update kept a found row, which `$update: false` says now: `{}` updates it, a touch.
+ */
 function upsertQuery(query: ts.Expression, keys: boolean, update: ts.Expression | undefined): Part[] {
-  const named = update ? [', $update: ', original(update)] : [];
+  const kept = update && objectLiteral(update)?.properties.length === 0;
+  const named = update ? [', $update: ', kept ? 'false' : original(update)] : [];
   if (keys) {
     return ['{ $conflict: ', original(query), ...named, ' }'];
   }

@@ -2,6 +2,11 @@
 
 Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix. The area is what the change touches: `http`, `client`, `entity`, `querier`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [0.120.0] - 2026-11-28
+
+- **Breaking (querier):** `$update: false` keeps an upsert's found row; `$update: {}` now touches it, as `updateMany(Entity, q, {})` does. Write `$update: false` where you wrote `$update: {}`.
+- **Fixed (querier):** an update naming an `updatable(false)` field writes the rest again, leaving that field as it is, so a whole row passed back updates, over the HTTP API too. Spelling one out is a compile error: `defineEntity` brands it, a decorated class lists it in `[fixedKey]?: 'accountId'`.
+
 ## [0.119.0] - 2026-11-28
 
 - **Breaking (querier):** an update always updates. An upsert of only the conflict keys, and `updateMany(Entity, q, {})`, now touch the row, firing its stamps, `onUpdate` fields, triggers and update policies. Only `$update: {}` keeps a found row.

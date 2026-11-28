@@ -8,7 +8,7 @@ import { MsSqlDialect } from '../mssql/mssqlDialect.js';
 import { MySqlDialect } from '../mysql/mysqlDialect.js';
 import { PostgresDialect } from '../postgres/postgresDialect.js';
 import { SqliteDialect } from '../sqlite/sqliteDialect.js';
-import { filledKey, idKey } from '../type/index.js';
+import { filledKey, fixedKey, idKey } from '../type/index.js';
 import type { EntityTriggerMeta, Json } from '../type/index.js';
 import { currentTimestamp, sql, refs } from '../util/sql.js';
 import { deleteFrom, insertInto, refuse, type TriggerUpsert, updateTable, upsertInto } from '../util/triggerWrite.js';
@@ -979,15 +979,35 @@ describe('a write in the body, to another table', () => {
   it('should refuse an update setting a field an update cannot change', () => {
     @Entity({ name: 'FixedAudit' })
     class FixedAudit {
+      [fixedKey]?: 'postId';
       @Field(f.number().autoIncrement()) id?: number;
       @Field(f.number().nullable().updatable(false)) postId?: number | null;
     }
     expect(() =>
       render(new PostgresDialect(), {
         on: 'afterInsert',
+        // @ts-expect-error an untyped caller's, which run time refuses too
         run: (newRow) => updateTable(FixedAudit, { $where: { id: 1 } }, { postId: newRow.id }),
       }),
     ).toThrow("a trigger's update of 'FixedAudit' names 'postId', which an update cannot change");
+  });
+
+  it("should refuse an upsert's $update setting a field an update cannot change", () => {
+    @Entity({ name: 'FixedTally' })
+    class FixedTally {
+      [fixedKey]?: 'firstCount';
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(f.number().unique()) postId!: number;
+      @Field(f.number().nullable().updatable(false)) firstCount?: number | null;
+    }
+    expect(() =>
+      render(new PostgresDialect(), {
+        on: 'afterInsert',
+        run: (newRow) =>
+          // @ts-expect-error an untyped caller's, which run time refuses too
+          upsertInto(FixedTally, { $conflict: { postId: true }, $update: { firstCount: 2 } }, { postId: newRow.id }),
+      }),
+    ).toThrow("a trigger's update of 'FixedTally' names 'firstCount', which an update cannot change");
   });
 
   it('should refuse a write naming no field', () => {
@@ -1131,11 +1151,11 @@ describe('an upsert in the body, to another table', () => {
   });
 
   /** MySQL has no `DO NOTHING`: it assigns the row its key, where `INSERT IGNORE` would hide the insert's errors. */
-  it('should leave a conflicting row as it is on an empty update', () => {
-    expect(render(new PostgresDialect(), tally({})).join('\n')).toContain(
+  it('should leave a conflicting row as it is on an upsert taking no update', () => {
+    expect(render(new PostgresDialect(), tally(false)).join('\n')).toContain(
       'VALUES (NEW."id", 1) ON CONFLICT ("postId") DO NOTHING;',
     );
-    expect(render(new MySqlDialect(), tally({})).join('\n')).toContain(
+    expect(render(new MySqlDialect(), tally(false)).join('\n')).toContain(
       'INSERT INTO `Tally` (`postId`, `count`) VALUES (NEW.`id`, 1) AS `_uql_new` ON DUPLICATE KEY UPDATE `postId` = `Tally`.`postId`;',
     );
   });

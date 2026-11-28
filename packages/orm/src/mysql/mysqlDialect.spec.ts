@@ -151,7 +151,7 @@ export class MySqlDialectSpec extends MySqlFamilySpec {
       ]),
     );
     const nothing = this.exec((ctx) =>
-      this.dialect.upsert(ctx, Coupon, { $conflict: { code: true }, $update: {} }, { code: 'a' }),
+      this.dialect.upsert(ctx, Coupon, { $conflict: { code: true }, $update: false }, { code: 'a' }),
     );
 
     expect(one.sql).toMatch(/ ON DUPLICATE KEY UPDATE `Coupon`\.`id` = LAST_INSERT_ID\(`Coupon`\.`id`\), `label` = /);
@@ -333,7 +333,7 @@ export class MySqlDialectSpec extends MySqlFamilySpec {
   shouldUpsertWithNothingToUpdate() {
     const ctx = this.dialect.createContext();
 
-    this.dialect.upsert(ctx, User, { $conflict: { id: true }, $update: {} }, { name: 'John' });
+    this.dialect.upsert(ctx, User, { $conflict: { id: true }, $update: false }, { name: 'John' });
 
     expect(ctx.sql).not.toContain('INSERT IGNORE');
     expect(ctx.sql).toContain('ON DUPLICATE KEY UPDATE `id` = `User`.`id`');

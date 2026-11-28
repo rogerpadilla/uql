@@ -1,6 +1,6 @@
 import { Computed, Entity, f, Field } from '../entity/index.js';
 import { sql } from '../util/index.js';
-import { idKey, versionKey } from './entity.js';
+import { fixedKey, idKey, versionKey } from './entity.js';
 import type { Json } from './utility.js';
 
 /** A typo'd option is a method the builder has not got. */
@@ -24,6 +24,7 @@ class IncompatibleRejected {
   [idKey]?: 'id' | 'g';
   // One brand satisfies the decorator's "a lock is declared in both halves" check for every case below.
   [versionKey]?: 'j';
+  [fixedKey]?: 'f';
 
   @Field(f.number().id()) id!: number;
   // @ts-expect-error - a serial is a numeric column's

@@ -4,7 +4,6 @@ import {
   type EntityAccess,
   type EntityMeta,
   type FieldAccess,
-  type FieldMeta,
   opDoes,
   QUERIER_OPS,
   SAVES,
@@ -13,7 +12,7 @@ import {
   type Wire,
 } from '../type/index.js';
 import { isCascadable } from '../util/dialect.util.js';
-import { fieldKeys, isFieldKey, isWrittenOn } from '../util/field.util.js';
+import { fieldKeys, isFieldKey } from '../util/field.util.js';
 import { isPlainObject, isRecord } from '../util/object.util.js';
 import { UqlSecurityError, type UqlErrorPath } from '../util/uqlError.js';
 import { chain, type EntityMiddleware, isCallOf } from './apiCall.js';
@@ -132,13 +131,12 @@ function walk<E extends object>(
     // A JSON path (`kind.plan`) reads the member it starts at.
     const [member] = key.split('.');
     const relation = relationAt(meta, member);
-    const field = !relation && isFieldKey(meta, member) ? meta.fields[member] : undefined;
-    const declared = relation ?? field;
+    const declared = relation ?? (isFieldKey(meta, member) ? meta.fields[member] : undefined);
     if (!declared) {
       continue;
     }
     const at = [...path, key];
-    const missing = needs.find((need) => !takes(declared.wire, need)) ?? (field && dropped(field, needs));
+    const missing = needs.find((need) => !takes(declared.wire, need));
     if (missing) {
       throw new UqlSecurityError(`'${membersOf(at)}' cannot be ${PAST[missing]} through this API`, { path: at });
     }
@@ -163,16 +161,6 @@ function walk<E extends object>(
 /** Whether a `wire` lets a client do `need`: everything where it states none. */
 function takes<A extends EntityAccess>(wire: Wire<A> | undefined, need: A): boolean {
   return wire === undefined || (wire !== false && wire.includes(need));
-}
-
-/**
- * What a write is refused for where the querier would write `field` on none of `needs`, rather than drop it unseen: a
- * computed value, or an `updatable(false)` one in an update. A save or a cascade may insert, which writes the latter.
- */
-function dropped(field: FieldMeta, needs: readonly FieldAccess[]): FieldAccess | undefined {
-  const writes = (need: FieldAccess) =>
-    need === 'read' || isWrittenOn(field, need === 'insert' ? 'onInsert' : 'onUpdate');
-  return needs.some(writes) ? undefined : needs[0];
 }
 
 /**

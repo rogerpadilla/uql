@@ -39,7 +39,10 @@ export const versionKey = Symbol('versionKey');
 /** Brands the fields an insert may leave out, which a default fills, `[filledKey]?: 'units' | 'createdAt'`; each stays present on every read. */
 export const filledKey = Symbol('filledKey');
 
-export type EntityBrand = typeof idKey | typeof versionKey | typeof filledKey;
+/** Brands the fields an update cannot change, `[fixedKey]?: 'accountId'`, which a `defineEntity` reads off `updatable(false)`. */
+export const fixedKey = Symbol('fixedKey');
+
+export type EntityBrand = typeof idKey | typeof versionKey | typeof filledKey | typeof fixedKey;
 
 /** Brands an entity no querier write takes, `[readOnly]?: true`: a defined entity is branded so by its `readOnly` or by having no key. */
 export const readOnly = Symbol('readOnly');
@@ -125,7 +128,12 @@ export type VersionKey<E> = E extends { [versionKey]?: infer K } ? K & FieldKey<
  * and with the version where the entity keeps one - a write that cannot say which row state it read
  * is refused here rather than silently overwriting whatever is there now.
  */
-export type UpdateWrite<E, Sql = QuerySql> = UpdatePayload<E, Sql, WritableKey<E>> & Required<Pick<E, VersionKey<E>>>;
+export type UpdateWrite<E, Sql = QuerySql> = UpdatePayload<E, Sql, UpdatableKey<E>> & Required<Pick<E, VersionKey<E>>>;
+
+/** The fields an update spelled out may name: the writable ones but what {@link fixedKey} lists, left out of a whole row. */
+export type UpdatableKey<E> = typeof fixedKey extends keyof E
+  ? Exclude<WritableKey<E>, BrandNames<E, typeof fixedKey>>
+  : WritableKey<E>;
 
 /** The relation names of an entity: every key but its fields and its methods, so the two sets cannot drift. */
 export type RelationKey<E> = Exclude<Key<E>, FieldKey<E> | MethodKey<E>>;

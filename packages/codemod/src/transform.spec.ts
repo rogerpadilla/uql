@@ -2618,7 +2618,7 @@ pool.upsertOne(Tally, { sku: true }, { sku: 'a' });
       "pool.upsertOne(Tally, { $conflict: { sku: true }, $update: { hits: { $inc: 1 } } }, { sku: 'a' });",
     );
     expect(text).toContain("pool.upsertMany(Tally, { $conflict: { sku: true }, $update: update }, [{ sku: 'a' }]);");
-    expect(text).toContain("pool.upsertOne(Tally, { $conflict: { sku: true }, $update: {} }, { sku: 'a' });");
+    expect(text).toContain("pool.upsertOne(Tally, { $conflict: { sku: true }, $update: false }, { sku: 'a' });");
     expect(text).toContain("upsertInto(Tally, { $conflict: { sku: true }, $update: update }, { sku: 'a' });");
     expect(text).toContain("pool.upsertOne(Tally, { $conflict: { sku: true } }, { sku: 'a' });");
     expect(unresolved).toEqual([]);
@@ -2644,7 +2644,7 @@ pool.upsertOne(Tally, q, { sku: 'a' }, {});
     expect(text).toContain(
       "pool.upsertOne(Tally, { $conflict: { sku: true } }, { sku: 'a' }, { returning: { id: true } });",
     );
-    expect(text).toContain("pool.upsertOne(Tally, { ...q, $update: {} }, { sku: 'a' });");
+    expect(text).toContain("pool.upsertOne(Tally, { ...q, $update: false }, { sku: 'a' });");
     expect(unresolved).toEqual([]);
   });
 

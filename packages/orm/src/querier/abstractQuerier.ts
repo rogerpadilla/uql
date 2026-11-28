@@ -80,7 +80,6 @@ import {
   runHooks,
   someKey,
   targetJoins,
-  assertUpdatable,
   foundRowAssigned,
   keepsFoundRow,
   whereAnd,
@@ -1097,7 +1096,6 @@ export abstract class AbstractQuerier implements Querier {
   ): Promise<number | Partial<E>[]> {
     const meta = writableMeta(entity);
     assertNamesRows(entity, 'updateMany', q, opts);
-    assertUpdatable(meta, payload, 'an update');
     const { returning, ...given } = opts ?? {};
     const rest: StatementOptions = { ...given, access: 'update' };
     const keys = returnedKeys(meta, returning);
@@ -1470,8 +1468,8 @@ export abstract class AbstractQuerier implements Querier {
   }
 
   /**
-   * `written`, an upsert's report of each of `rows`, with each row it reported none of, kept by its `$where` or an
-   * empty `$update`, read back by its conflict keys selecting `select`: `undefined` where no row matches.
+   * `written`, an upsert's report of each of `rows`, with each row it reported none of, kept by its `$where` or
+   * `$update: false`, read back by its conflict keys selecting `select`: `undefined` where no row matches.
    */
   private async withKept<E extends object, T>(
     entity: Type<E>,
@@ -1499,7 +1497,7 @@ export abstract class AbstractQuerier implements Querier {
 
   /**
    * An upsert of one statement, of rows each naming every conflict key, reporting each row as it stands after it: off
-   * its `RETURNING` where it wrote the row, else, where its `$where` or an empty `$update` kept it, read by the
+   * its `RETURNING` where it wrote the row, else, where its `$where` or `$update: false` kept it, read by the
    * conflict keys.
    */
   private async upsertReturning<E extends object>(

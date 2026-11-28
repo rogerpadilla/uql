@@ -6,7 +6,7 @@ import {
   TriggerWriteSql,
   type AbstractType,
   type UpdatePayload,
-  type WritableKey,
+  type UpdatableKey,
   type WriteRow,
 } from '../type/index.js';
 
@@ -23,7 +23,7 @@ export function insertInto<E extends object>(entity: AbstractType<E>, row: Write
  * An upsert's query as a trigger's body writes it: its `$update` sets columns only, no relation, and its `$where`
  * reads the found row's own columns, with no relation to filter by.
  */
-export type TriggerUpsert<E> = QueryUpsert<E, QuerySql, UpdatePayload<E, QuerySql, WritableKey<E>, never>> & {
+export type TriggerUpsert<E> = QueryUpsert<E, QuerySql, UpdatePayload<E, QuerySql, UpdatableKey<E>, never>> & {
   readonly $where?: EntityPredicate<E>;
 };
 
@@ -40,7 +40,7 @@ export function upsertInto<E extends object>(entity: AbstractType<E>, q: Trigger
 export function updateTable<E extends object>(
   entity: AbstractType<E>,
   q: { readonly $where: EntityPredicate<E> },
-  set: UpdatePayload<E, QuerySql, WritableKey<E>, never>,
+  set: UpdatePayload<E, QuerySql, UpdatableKey<E>, never>,
 ): QuerySql {
   return written({ kind: 'update', entity, set, where: q.$where });
 }

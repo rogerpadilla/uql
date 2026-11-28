@@ -163,32 +163,21 @@ export function accessOf<E>(meta: EntityMeta<E>, opts: StatementOptions | undefi
   return opts?.access === 'delete' && deletionOf(meta, opts).stamp ? 'update' : (opts?.access ?? 'read');
 }
 
-/** Whether an upsert keeps the row it finds as it is: an empty `$update`. Any other upsert updates it. */
+/** Whether an upsert keeps the row it finds as it is, `$update: false`. Any other upsert updates it. */
 export function keepsFoundRow<E>(q: QueryUpsert<E>): boolean {
-  return q.$update !== undefined && !hasKeys(q.$update);
+  return q.$update === false;
 }
 
 /**
  * What the row an upsert of `row` finds takes: a copy of `q.$update`, else the payload less its key and what it
- * matched on. A field an update cannot change is refused in `$update`, and left out of the payload's, an insert's too.
+ * matched on. A field an update cannot change is left out when the update is written.
  */
 export function foundRowAssigned<E>(meta: EntityMeta<E>, q: QueryUpsert<E>, row: EntityWrite<E>): UpdatePayload<E> {
   const update = q.$update;
   if (update === undefined) {
     return omitKeys(row, [...meta.ids, ...getKeys(q.$conflict)]);
   }
-  assertUpdatable(meta, update, "an upsert's $update");
   return { ...update };
-}
-
-/** Refuses an update a caller names that sets an `updatable(false)` field, which the write would drop unseen. */
-export function assertUpdatable<E>(meta: EntityMeta<E>, payload: object, write: string): void {
-  const fixed = getKeys(payload).filter((key) => meta.fields[key]?.updatable === false);
-  if (fixed.length) {
-    throw new UqlUsageError(
-      `${write} names ${fixed.map((key) => `'${key}'`).join(', ')}, which an update cannot change`,
-    );
-  }
 }
 
 /**

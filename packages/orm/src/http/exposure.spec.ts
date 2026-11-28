@@ -173,15 +173,15 @@ describe('assertExposed', () => {
       payload: { avatar: { picture: 'a.png' } },
       refusal: "'avatar.picture' cannot be inserted through this API",
     },
-    { op: 'updateMany', payload: { joinedAt: new Date() }, refusal: "'joinedAt' cannot be updated through this API" },
-    { op: 'insertOne', payload: { shout: 'A' }, refusal: "'shout' cannot be inserted through this API" },
   ] as const)('should refuse $op writing what it does not take', ({ op, payload, refusal }) => {
     expect(() => assertExposed(member, op, {}, payload, served)).toThrow(refusal);
   });
 
-  /** A save or a cascade may insert, which writes a field no update does. */
-  it('should take a field only an update drops in a write that may insert', () => {
-    expect(() => assertExposed(member, 'saveOne', {}, { joinedAt: new Date() }, served)).not.toThrow();
+  /** A row sent back whole, as an edit form sends it: what the querier does not write it leaves as it is, as a server call. */
+  it('should take a field the querier leaves out of the write, computed or fixed', () => {
+    const row = { name: 'b', joinedAt: new Date(), shout: 'B' };
+    expect(() => assertExposed(member, 'updateMany', { $where: { email: 'a' } }, row, served)).not.toThrow();
+    expect(() => assertExposed(member, 'insertOne', {}, row, served)).not.toThrow();
     expect(() =>
       assertExposed(member, 'insertOne', {}, { notes: [{ filedAt: new Date() }] }, servedOf(Member, Note)),
     ).not.toThrow();

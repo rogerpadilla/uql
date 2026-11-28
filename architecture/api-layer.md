@@ -79,7 +79,7 @@ include: [Post, User];
 - **A save carries both**: every field it names needs `insert` and `update`. So does a relation a write nests, which the cascade saves whatever the op; an update nesting a to-many also deletes the rows it stops listing, so it needs `delete` on the target.
 - **A JSON path reads its member**: `'meta.plan'` in a filter or a sort is checked as `meta`.
 - **What states none takes every operation**: a member or an entity with no `wire`. A subclass declaring none takes its base's.
-- **A write the querier would drop is refused**: a computed field, an `updatable(false)` one in an update. A save or a cascade may insert, which writes the latter, so it is taken there. A client learns it sent something that does nothing.
+- **A write the querier would drop is taken and dropped, as a server call is**: a computed field, an `updatable(false)` one in an update. A whole row sent back, as an edit form sends it, updates; the field-level `wire` is what refuses.
 
 One pure function, `exposedQuery`, gives the query a call runs with. Its walk it refuses a relation out of `include`, an operation the entity does not take, and a field at any depth of the query or the body, with a `UqlSecurityError` naming the path. It reads the client's call, before any middleware, so what a middleware adds is the server's own. A read naming no `$select` leaves the hidden fields out at every depth, a populated relation's included.
 

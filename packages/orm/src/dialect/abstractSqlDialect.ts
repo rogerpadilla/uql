@@ -94,7 +94,6 @@ import {
   fillOnFields,
   hasTriggers,
   type WriteScope,
-  assertUpdatable,
   foundRowAssigned,
   keepsFoundRow,
   filterFieldKeys,
@@ -206,6 +205,18 @@ import { VectorSqlDialect } from './vectorSqlDialect.js';
 
 /** A scalar field's operator as the SQL arithmetic computing it. */
 const SQL_ARITHMETIC = { $inc: '+', $mul: '*' } as const satisfies Record<keyof FieldUpdateOp, string>;
+
+/**
+ * Refuses a trigger's update, an `updateTable` or an `upsertInto`'s `$update`, setting an `updatable(false)` field. Its
+ * types refuse it already; a body is a definition, never a row passed back, so an untyped one naming it is a mistake.
+ */
+function refuseFixed<E>(meta: EntityMeta<E>, set: object): void {
+  const fixed = getKeys(set).filter((key) => meta.fields[key]?.updatable === false);
+  if (fixed.length) {
+    const named = fixed.map((key) => `'${key}'`).join(', ');
+    throw new UqlUsageError(`a trigger's update of '${meta.name}' names ${named}, which an update cannot change`);
+  }
+}
 
 /** How a column's values are bound: see {@link AbstractSqlDialect.persistKind}. */
 type PersistKind = 'plain' | 'json' | 'vector';
@@ -2383,7 +2394,6 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
       );
     }
     if (write.kind === 'update') {
-      assertUpdatable(meta, write.set, `a trigger's update of '${meta.name}'`);
       const entries = this.assigning(meta, this.triggerUpdateEntries(meta, write.set));
       this.refuseAccumulating(meta, entries, rows);
       ctx.append(`UPDATE ${table} SET `);
@@ -2479,6 +2489,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
 
   /** What a trigger's update assigns: the values it names, and the `onUpdate` fills a trigger can write, a value or SQL. */
   private triggerUpdateEntries<E>(meta: EntityMeta<E>, values: UpdatePayload<E>): [string, unknown][] {
+    refuseFixed(meta, values);
     const [filled] = fillOnFields(meta, { ...values }, 'onUpdate', 'trigger');
     return this.writtenEntries(meta, filled);
   }
@@ -2551,13 +2562,14 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     const row = Array.isArray(payload) ? payload[0] : payload;
     const assigned = foundRowAssigned(meta, q, row);
     const matched = new Set<string>([...meta.ids, ...conflict]);
-    const entries = q.$update
-      ? scope === 'trigger'
-        ? this.triggerUpdateEntries(meta, assigned)
-        : this.updateEntries(meta, assigned)
-      : this.updateEntries(meta, assigned, scope).flatMap(([key, value]): [string, unknown][] =>
-          matched.has(key) ? [] : [[key, Object.hasOwn(row, key) ? this.incoming(meta, key) : value]],
-        );
+    const entries =
+      q.$update !== undefined
+        ? scope === 'trigger'
+          ? this.triggerUpdateEntries(meta, assigned)
+          : this.updateEntries(meta, assigned)
+        : this.updateEntries(meta, assigned, scope).flatMap(([key, value]): [string, unknown][] =>
+            matched.has(key) ? [] : [[key, Object.hasOwn(row, key) ? this.incoming(meta, key) : value]],
+          );
     return this.assigning(meta, entries, conflict);
   }
 

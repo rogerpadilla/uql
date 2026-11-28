@@ -113,7 +113,7 @@ export class MariaDialectSpec extends MySqlFamilySpec {
 
   shouldUpsertWithNoUpdateFields() {
     const { sql } = this.exec((ctx) =>
-      this.dialect.upsert(ctx, ItemTag, { $conflict: { id: true }, $update: {} }, { id: '123' }),
+      this.dialect.upsert(ctx, ItemTag, { $conflict: { id: true }, $update: false }, { id: '123' }),
     );
     expect(sql).not.toContain('INSERT IGNORE');
     expect(sql).toContain('ON DUPLICATE KEY UPDATE `id` = `ItemTag`.`id`');

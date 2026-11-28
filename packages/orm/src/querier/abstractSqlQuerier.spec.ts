@@ -356,7 +356,7 @@ describe('AbstractSqlQuerier row locks', () => {
   it('should read back the ids an upsert did not report with no lock and no transaction', async () => {
     const querier = new RecordingSqlQuerier(new PostgresDialect());
 
-    await querier.upsertMany(HydratedParent, { $conflict: { name: true }, $update: {} }, [{ name: 'a' }]);
+    await querier.upsertMany(HydratedParent, { $conflict: { name: true }, $update: false }, [{ name: 'a' }]);
 
     expect(querier.statements).toEqual([
       'INSERT INTO "HydratedParent" ("name") VALUES ($1) ON CONFLICT ("name") DO NOTHING RETURNING "id", "name"',

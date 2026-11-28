@@ -100,13 +100,14 @@ export type QueryCount<E, Sql = QuerySql, R extends keyof E = ToManyRelationKey<
 export type QueryConflictKeys<E> = QuerySelect<E, FieldKey<E>, true>;
 
 /**
- * The rows an upsert writes: a row `$conflict`'s keys find, `{ email: true }`, takes `$update` where it matches `$where`,
- * as `updateMany` reads one, `{ status: ['done', 'failed'] }`, and stays as it is elsewhere; the rest insert. Without
- * `$update` a found row takes the payload less its key and `$conflict`'s; `$update: {}` keeps its values.
+ * The rows an upsert writes: a row `$conflict` finds is updated where it matches `$where`, read as `updateMany` reads
+ * one, `{ status: ['done', 'failed'] }`, and stays as it is elsewhere; the rest insert.
  */
 export type QueryUpsert<E, Sql = QuerySql, U = UpdateWrite<E, Sql>> = QueryFilter<E, Sql> & {
+  /** The fields of a unique key a row is found by, `{ email: true }`. */
   readonly $conflict: QueryConflictKeys<E>;
-  readonly $update?: U;
+  /** What a found row takes: the payload less its keys where unset, `{}` touching it, `false` keeping it as it is. */
+  readonly $update?: U | false;
 };
 
 /**

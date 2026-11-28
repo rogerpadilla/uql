@@ -206,7 +206,7 @@ class SqliteDialectSpec extends AbstractSqlDialectSpec {
       this.dialect.upsert(
         ctx,
         ItemTag,
-        { $conflict: { id: true }, $update: {} },
+        { $conflict: { id: true }, $update: false },
         {
           id: '1',
         },

@@ -4,6 +4,7 @@ import type {
   CheckSection,
   FilterSection,
   filledKey,
+  fixedKey,
   HookContext,
   HookEvent,
   idKey,
@@ -126,6 +127,7 @@ export type Brands<F, B = object, R = undefined> = {
   readonly [idKey]?: KeyOf<F, B>;
   readonly [versionKey]?: VersionKeyOf<F> | BrandNames<B, typeof versionKey>;
   readonly [filledKey]?: FilledKeyOf<F> | BrandNames<B, typeof filledKey>;
+  readonly [fixedKey]?: FixedKeyOf<F> | BrandNames<B, typeof fixedKey>;
   readonly [readOnly]?: [R] extends [true]
     ? true
     : string extends keyof F
@@ -141,6 +143,7 @@ type IdKeyOf<F> = FlagKeys<F, Column<{ readonly isId: true }>>;
 type KeyOf<F, B> = IdKeyOf<F> | BrandNames<B, typeof idKey>;
 type VersionKeyOf<F> = FlagKeys<F, Column<{ readonly version: true }>>;
 type FilledKeyOf<F> = FlagKeys<F, Column<FilledOptions>>;
+type FixedKeyOf<F> = FlagKeys<F, Column<{ readonly updatable: false }>>;
 
 /** The relation constructors a defined entity's `relations` receives, typed by the columns of the entity declaring them. */
 export type RelationBuilder<O> = {

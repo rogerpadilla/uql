@@ -11,7 +11,7 @@ import {
   OneToMany,
   OneToOne,
 } from '../entity/index.js';
-import { idKey, type Json, versionKey } from '../type/index.js';
+import { fixedKey, idKey, type Json, versionKey } from '../type/index.js';
 import { $context } from '../util/contextRefs.js';
 import { sql } from '../util/index.js';
 
@@ -120,6 +120,8 @@ export class Profile extends BaseEntity {
 
 @Entity()
 export class User extends BaseEntity {
+  [fixedKey]?: 'email';
+
   @Field(f.string().nullable())
   name?: string | null;
 
@@ -138,6 +140,8 @@ export class User extends BaseEntity {
 
 @Entity()
 export class UserWithNonUpdatableId {
+  [fixedKey]?: 'id';
+
   @Field(f.number().autoIncrement().updatable(false))
   id!: number;
 

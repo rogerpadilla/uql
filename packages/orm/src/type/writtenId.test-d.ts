@@ -23,7 +23,7 @@ export async function aSingleKeyReportsItsValue() {
   const saved: string = await querier.saveOne(User, { name: 'a' });
   const many: string[] = await querier.insertMany(User, [{ name: 'a' }]);
   const upserted: string = await querier.upsertOne(User, { $conflict: { name: true } }, { name: 'a' });
-  const upsertedMany: string[] = await querier.upsertMany(User, { $conflict: { name: true }, $update: {} }, [{}]);
+  const upsertedMany: string[] = await querier.upsertMany(User, { $conflict: { name: true }, $update: false }, [{}]);
   return [inserted, saved, many, upserted, upsertedMany];
 }
 

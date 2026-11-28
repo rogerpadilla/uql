@@ -8,7 +8,7 @@ export { defineEntity, defineView, getMeta, idOf, keyOf, removeEntity } from './
 export * from './namingStrategy/index.js';
 export { type QueryError, queryErrorKind } from './querier/queryError.js';
 export type * from './type/index.js';
-export { filledKey, idKey, isSqlQuerier, readOnly, versionKey } from './type/index.js';
+export { filledKey, fixedKey, idKey, isSqlQuerier, readOnly, versionKey } from './type/index.js';
 export { withDeleted } from './util/filters.util.js';
 export { sortOf } from './util/query.util.js';
 export { DefaultLogger } from './util/logger.js';

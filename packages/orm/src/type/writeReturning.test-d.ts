@@ -72,7 +72,7 @@ export async function returningTrueReadsEveryField() {
 
   const upserted = await querier.upsertOne(
     Account,
-    { $conflict: { email: true }, $update: {} },
+    { $conflict: { email: true }, $update: false },
     { email: 'a' },
     {
       returning: true,
@@ -87,7 +87,7 @@ export async function upsertsTakeTheEntityAsTheQuerys$entity() {
     { email: 'a' },
   );
   const [row] = await querier.upsertMany(
-    { $entity: Account, $conflict: { email: true }, $update: {} },
+    { $entity: Account, $conflict: { email: true }, $update: false },
     [{ email: 'a' }],
     {
       returning: true,

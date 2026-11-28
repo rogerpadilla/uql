@@ -219,7 +219,7 @@ export interface UniversalQuerier extends SharedQuerier<'server', QueryOptions> 
   /**
    * Insert or update a record by `q.$conflict`'s keys; resolves to its id, or the row `returning` reads back. A
    * conflicting row matching `q.$where` takes the payload less those keys, or `q.$update` as `updateMany` takes an
-   * update: `{ uses: { $inc: 1 } }` counts, and `{}` leaves the row as it is. Either branch writes the cascaded relations it is given.
+   * update: `{ uses: { $inc: 1 } }` counts, `{}` touches the row, and `false` leaves it as it is. Either branch writes the cascaded relations it is given.
    */
   upsertOne<
     E extends WritableEntity,

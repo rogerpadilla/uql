@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { Computed, Entity, f, Field } from '../entity/index.js';
 import { assertDefined } from '../test/index.js';
 import { sqlPools, syncedPool } from '../test/sqlPools.js';
-import type { PrimaryKey } from '../type/index.js';
+import { fixedKey, type PrimaryKey } from '../type/index.js';
 import type { SqlQuerierPool } from '../type/index.js';
 import { currentTimestamp, sql } from '../util/sql.js';
 import { Migrator } from './migrator.js';
@@ -80,6 +80,7 @@ class StampNext {
   indexes: (seen, index) => [index([seen.accountId, seen.listingId], { unique: true })],
 })
 class StampSeen {
+  [fixedKey]?: 'accountId' | 'listingId';
   @Field(f.number().autoIncrement()) id?: number;
   @Field(f.string().updatable(false)) accountId!: string;
   @Field(f.string().updatable(false)) listingId!: string;
@@ -197,23 +198,36 @@ describe.each(sqlPools('test_stamp'))('a stamp on %s', (_name, connect) => {
       expect([inserted, again, await touchedOf(id)]).toEqual([null, id, 1]);
     });
 
+    it('should touch a found row on an upsert whose update is empty', async () => {
+      const row = { accountId: 'a', listingId: 'empty' };
+      const id = await pool().upsertOne(StampSeen, { $conflict, $update: {} }, row);
+      const inserted = await touchedOf(id);
+      await pool().upsertOne(StampSeen, { $conflict, $update: {} }, row);
+      expect([inserted, await touchedOf(id)]).toEqual([null, 1]);
+    });
+
     it('should touch the rows an update of nothing matches', async () => {
       const id = await pool().insertOne(StampSeen, { accountId: 'a', listingId: 'updated' });
       const count = await pool().updateMany(StampSeen, { $where: { id } }, {});
       expect([count, await touchedOf(id)]).toEqual([1, 1]);
     });
 
-    it('should refuse an update naming a field an update cannot change, writing nothing', async () => {
+    /** A whole row passed back, as an edit form sends it: what an update cannot change is left as it is. */
+    it('should touch a row an update names only a field of it cannot change, keeping that field', async () => {
       const id = await pool().insertOne(StampSeen, { accountId: 'a', listingId: 'fixed' });
-      await expect(pool().updateMany(StampSeen, { $where: { id } }, { accountId: 'b' })).rejects.toThrow("'accountId'");
-      expect(await touchedOf(id)).toBe(null);
+      const row = { accountId: 'b', listingId: 'fixed' };
+      await pool().updateMany(StampSeen, { $where: { id } }, row);
+      const read = await pool().findOneById(StampSeen, id, { $select: { accountId: true, touched: true } });
+      expect(read).toEqual({ accountId: 'a', touched: 1 });
     });
 
-    it('should refuse an upsert whose update names a field an update cannot change', async () => {
-      const row = { accountId: 'a', listingId: 'refused' };
-      await expect(pool().upsertOne(StampSeen, { $conflict, $update: { accountId: 'b' } }, row)).rejects.toThrow(
-        "'accountId'",
-      );
+    it('should touch a found row an upsert updates only with a field it cannot change, keeping that field', async () => {
+      const row = { accountId: 'a', listingId: 'dropped' };
+      const id = await pool().upsertOne(StampSeen, { $conflict }, row);
+      // @ts-expect-error an untyped caller's, which run time leaves out as it does a whole row's
+      await pool().upsertOne(StampSeen, { $conflict, $update: { accountId: 'b' } }, row);
+      const read = await pool().findOneById(StampSeen, id, { $select: { accountId: true, touched: true } });
+      expect(read).toEqual({ accountId: 'a', touched: 1 });
     });
   });
 
@@ -249,15 +263,15 @@ describe.each(sqlPools('test_stamp'))('a stamp on %s', (_name, connect) => {
   });
 });
 
-/** A row an upsert keeps, `$update: {}`: its update-only stamp stays unset where the engine skips the row. */
+/** A row an upsert keeps, `$update: false`: its update-only stamp stays unset where the engine skips the row. */
 const keepsAFoundRow = (stamp: number | null) => (_name: string, connect: () => SqlQuerierPool) => {
   const pool = syncedPool(connect, [StampSeen]);
 
-  it('should keep its values on an upsert whose update is empty', async () => {
+  it('should keep its values on an upsert that takes no update', async () => {
     const $conflict = { accountId: true, listingId: true } as const;
     const row = { accountId: 'a', listingId: 'kept' };
-    const id = await pool().upsertOne(StampSeen, { $conflict, $update: {} }, row);
-    await pool().upsertOne(StampSeen, { $conflict, $update: {} }, row);
+    const id = await pool().upsertOne(StampSeen, { $conflict, $update: false }, row);
+    await pool().upsertOne(StampSeen, { $conflict, $update: false }, row);
     expect((await pool().findOneById(StampSeen, id, { $select: { touched: true } }))?.touched).toBe(stamp);
   });
 };

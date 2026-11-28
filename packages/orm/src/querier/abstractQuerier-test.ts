@@ -2823,13 +2823,13 @@ export abstract class AbstractQuerierIt<
   /** An empty `update` leaves a conflicting row as it is, `onUpdate` fills included: insert only if absent. */
   async shouldUpsertWithAnEmptyUpdateLeavingTheRowAsItIs() {
     const id = '507f1f77bcf86cd799439013';
-    await this.querier.upsertOne(Tax, { $conflict: { id: true }, $update: {} }, { id, name: 'VAT' });
+    await this.querier.upsertOne(Tax, { $conflict: { id: true }, $update: false }, { id, name: 'VAT' });
     const ignored = await this.querier.upsertOne(
       Tax,
-      { $conflict: { id: true }, $update: {} },
+      { $conflict: { id: true }, $update: false },
       { id, name: 'renamed' },
     );
-    const batch = await this.querier.upsertMany(Tax, { $conflict: { id: true }, $update: {} }, [
+    const batch = await this.querier.upsertMany(Tax, { $conflict: { id: true }, $update: false }, [
       { id, name: 'renamed' },
     ]);
     expect([ignored, batch]).toEqual([id, [id]]);
@@ -2914,7 +2914,7 @@ export abstract class AbstractQuerierIt<
 
     const row = await this.querier.upsertOne(
       Tax,
-      { $conflict: { id: true }, $update: {} },
+      { $conflict: { id: true }, $update: false },
       { id, name: 'new', percentage: 9 },
       { returning: { id: true, name: true } },
     );
@@ -3206,7 +3206,7 @@ export abstract class AbstractQuerierIt<
     assertDefined(id);
 
     const result = await asTenant('a', () =>
-      this.querier.upsertOne(TenantNote, { $conflict: { id: true }, $update: {} }, { id, title: 'payload' }),
+      this.querier.upsertOne(TenantNote, { $conflict: { id: true }, $update: false }, { id, title: 'payload' }),
     );
 
     expect(result).toBe(id);
@@ -4023,7 +4023,7 @@ export abstract class AbstractQuerierIt<
     expect(created).toEqual({ name: 'named' });
 
     const [found] = await this.querier.upsertMany(
-      { $entity: Label, $conflict: { name: true }, $update: {} },
+      { $entity: Label, $conflict: { name: true }, $update: false },
       [{ name: 'named' }],
       { returning: true },
     );
@@ -4037,7 +4037,7 @@ export abstract class AbstractQuerierIt<
 
     const found = await this.querier.upsertOne(
       Label,
-      { $conflict: { name: true }, $update: {} },
+      { $conflict: { name: true }, $update: false },
       { name: 'whole' },
       {
         returning: true,

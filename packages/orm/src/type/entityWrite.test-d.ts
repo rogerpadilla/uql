@@ -5,7 +5,7 @@
  */
 import { v7 as uuidv7 } from 'uuid';
 import { defineEntity, Entity, f, Field, ManyToOne, OneToMany } from '../entity/index.js';
-import { filledKey, idKey, type Querier, type Type, versionKey } from '../index.js';
+import { filledKey, fixedKey, idKey, type Querier, type Type, updateTable, versionKey } from '../index.js';
 
 @Entity()
 class Author {
@@ -289,4 +289,54 @@ export async function aKeyNothingFillsIsRequiredOnInsert(querier: Querier) {
   await querier.insertOne(SuppliedKeyRequired, { code: 'x' });
   // @ts-expect-error a key shared with another row, on a decorated class
   await querier.insertOne(SharedKeyRequired, { code: 'x' });
+}
+
+const Seen = defineEntity({
+  name: 'Seen',
+  fields: { id: f.number().autoIncrement(), accountId: f.uuid().updatable(false), note: f.string().nullable() },
+});
+interface Seen extends InstanceType<typeof Seen> {}
+
+@Entity()
+class DecoratedFixed {
+  [fixedKey]?: 'code';
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.string().updatable(false)) code!: string;
+  @Field(f.string().nullable()) note?: string | null;
+}
+
+// @ts-expect-error a brand naming no field is a typo
+@Entity()
+export class MisbrandedFixed {
+  [fixedKey]?: 'cod';
+  @Field(f.number().autoIncrement()) id?: number;
+}
+
+export async function anUpdateSpellsOutNoFieldItCannotChange() {
+  await querier.updateMany(Seen, { $where: { id: 1 } }, { note: 'n' });
+  // @ts-expect-error `accountId` is `updatable(false)`
+  await querier.updateMany(Seen, { $where: { id: 1 } }, { accountId: 'a' });
+  // @ts-expect-error ...in an upsert's `$update` too
+  await querier.upsertOne(Seen, { $conflict: { id: true }, $update: { accountId: 'a' } }, { id: 1, accountId: 'a' });
+  // @ts-expect-error ...on a decorated class its brand lists
+  await querier.updateMany(DecoratedFixed, { $where: { id: 1 } }, { code: 'c' });
+  await querier.updateMany(DecoratedFixed, { $where: { id: 1 } }, { note: 'n' });
+  // @ts-expect-error ...in a trigger's update
+  updateTable(Seen, { $where: { id: 1 } }, { accountId: 'a' });
+  updateTable(Seen, { $where: { id: 1 } }, { note: 'n' });
+}
+
+/** A whole row, as an edit form sends it back: what an update cannot change is left as it is at run time. */
+export async function aWholeRowStillUpdates(seen: Seen, decorated: DecoratedFixed) {
+  await querier.updateMany(Seen, { $where: { id: 1 } }, seen);
+  await querier.updateMany(DecoratedFixed, { $where: { id: 1 } }, decorated);
+}
+
+/** A field both filled and fixed takes both brands, the `filledKey` check reading its default as before. */
+@Entity()
+export class FilledFixed {
+  [filledKey]?: 'units';
+  [fixedKey]?: 'units';
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.number().default(0).updatable(false)) units!: number;
 }
