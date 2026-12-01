@@ -727,7 +727,7 @@ function settleRelations<E>(meta: EntityMeta<E>): void {
   }
   const parent = parentOf(meta.entity);
   const inherited: EntityMeta<object>['relations'] =
-    parent && metas.has(parent) ? registeredMeta(parent).relations : {};
+    parent && parent !== Object ? registeredMeta(parent).relations : {};
   const declared = declaredEntities.get(meta.entity)?.sections.relations;
   for (const [key, read] of Object.entries(declared?.(RELATION_BUILDER) ?? {})) {
     const { target, cardinality, options } = read();
@@ -1374,14 +1374,14 @@ function getIdKeys<E>(meta: EntityMeta<E>): IdKey<E>[] {
 function inheritFrom<E>(meta: EntityMeta<E>, ancestor: AbstractType<object> | undefined): void {
   for (let parent = ancestor; parent && parent !== Object; parent = parentOf(parent)) {
     const base = parent as AbstractType<E>;
+    settleEntity(base);
     const baseMeta = metas.get(base) ?? emptyMeta(base);
     metas.set(base, baseMeta);
     applyMembers(baseMeta, ownRegistrations(base));
-    const registered = registeredMeta(base);
-    if (registered.view) {
+    if (baseMeta.view) {
       throw new UqlUsageError(`'${meta.entity.name}' extends '${base.name}', a view: an entity extends an entity`);
     }
-    extendMeta(meta, registered);
+    extendMeta(meta, baseMeta);
   }
 }
 

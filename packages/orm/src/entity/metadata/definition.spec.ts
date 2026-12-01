@@ -1814,6 +1814,20 @@ it('should inherit the fields, relations, hooks and filters of a base and its ow
   expect(meta.ids).toEqual(['id']);
 });
 
+it('should inherit a relation its base declares from a base of its own', () => {
+  class Stamped {
+    @ManyToOne(() => User, { references: (row) => row.authorId }) author?: User;
+    @Field(f.string()) authorId?: string;
+  }
+  class Identified extends Stamped {
+    @Field(f.number().autoIncrement()) id?: number;
+  }
+  @Entity()
+  class Ticket extends Identified {}
+
+  expect(getMeta(Ticket).relations['author']?.references).toEqual([{ local: 'authorId', foreign: 'id' }]);
+});
+
 it('should keep an entity base in its own table, and the child what it declares itself', () => {
   @Entity({ name: 'auditable' })
   class Auditable {
