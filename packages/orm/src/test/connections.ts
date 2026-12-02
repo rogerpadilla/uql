@@ -25,12 +25,14 @@ export const cockroachConnection = (database = 'defaultdb') => ({
   database,
 });
 
+/** `allowPublicKeyRetrieval`, which mysql2 now refuses by default: MySQL 8's login asks for the key, over no TLS here. */
 export const mysqlConnection = (database = 'test') => ({
   host: '0.0.0.0',
   port: 3316,
   user: 'test',
   password: 'test',
   database,
+  allowPublicKeyRetrieval: true,
 });
 
 export const mariadbConnection = (database = 'test') => ({
