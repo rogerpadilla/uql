@@ -39,6 +39,7 @@ import { referenceKeys } from '../entity/metadata/definition.js';
 import { materializedView, queriedView } from '../entity/metadata/lookup.js';
 import type {
   RelationAggregateOp,
+  RelationAggregatePage,
   RelationAggregateSpec,
   DialectFeatures,
   EntityData,
@@ -68,7 +69,8 @@ import type {
 import { COUNT_RESULT_KEY } from '../type/query.js';
 import { ColumnRef, QuerySql, REF_ENTITY, REF_KEY } from '../type/querySql.js';
 import {
-  aggregateOf,
+  subqueryAggregateOf,
+  AGGREGATE_OPS,
   isSelectList,
   assertAggregateColumns,
   assertNoUndefined,
@@ -193,6 +195,9 @@ const mergeLookups = (lookups: Lookup[]): Lookup => ({
 
 const unsetOf = (temps: string[]): MongoAggregationPipelineEntry<Document>[] =>
   temps.length ? [{ $unset: temps }] : [];
+
+/** The page an existence reads: one row answers it. */
+const EXISTENCE_PAGE: RelationAggregatePage = { $limit: 1 };
 
 /** A scalar field's operator as the aggregation operator computing it. */
 const MONGO_ARITHMETIC = { $inc: '$add', $mul: '$multiply' } as const satisfies Record<keyof FieldUpdateOp, string>;
@@ -487,6 +492,25 @@ export class MongoDialect extends AbstractDialect {
     return super.columnOf(meta, key);
   }
 
+  /**
+   * The scope every statement reads, refusing an entity storing an aggregate: triggers keep its column, and MongoDB
+   * runs none, so it would read a value nothing kept.
+   */
+  protected override scopedWhere<E>(
+    meta: EntityMeta<E>,
+    where?: QueryWhere<E>,
+    opts?: StatementOptions,
+  ): QueryWhere<E> {
+    const [stored] = meta.storedAggregates ?? [];
+    if (stored) {
+      throw new UqlUsageError(
+        `'${meta.entity.name}.${stored.key}' is stored, a column triggers keep, and MongoDB runs no trigger. ` +
+          "Drop '.stored()' to have it read on each query.",
+      );
+    }
+    return super.scopedWhere(meta, where, opts);
+  }
+
   public where<E extends Document>(
     entity: AbstractType<E>,
     where: QueryWhere<E> = {},
@@ -549,7 +573,7 @@ export class MongoDialect extends AbstractDialect {
         andExpr(filter, this.relationExpression(meta, key, val, lookup));
       } else {
         this.assertKnownPathRoot(meta, key);
-        if (aggregateOf(meta.fields[key])) {
+        if (subqueryAggregateOf(meta.fields[key])) {
           if (!lookup) {
             throw new UqlUsageError(`filtering by relation aggregate '${key}' is not supported here on MongoDB`);
           }
@@ -806,7 +830,7 @@ export class MongoDialect extends AbstractDialect {
       // A computed field that writes SQL has nothing in the document to project: refused when `$select`
       // names it, skipped otherwise. A relation aggregate is already on the document, like any column.
       const field = meta.fields[key];
-      if (field?.computed && !aggregateOf(field)) {
+      if (field?.computed && !subqueryAggregateOf(field)) {
         if (select && key in select) {
           assertReadable(meta, key);
         }
@@ -968,7 +992,7 @@ export class MongoDialect extends AbstractDialect {
   private aggregateKeys<E extends Document>(entity: AbstractType<E>, q: Query<E>): string[] {
     const meta = getMeta(entity);
     const projected = normalizeScalarFieldSelection(meta, isSelectList(q.$select) ? undefined : q.$select);
-    return [...projected, ...Object.keys(q.$sort ?? {})].filter((key) => aggregateOf(meta.fields[key]));
+    return [...projected, ...Object.keys(q.$sort ?? {})].filter((key) => subqueryAggregateOf(meta.fields[key]));
   }
 
   /**
@@ -977,7 +1001,7 @@ export class MongoDialect extends AbstractDialect {
    * clauses read it; a key computing none adds nothing.
    */
   private appendAggregateField<E>(meta: EntityMeta<E>, key: string, lookup: Lookup): void {
-    const spec = aggregateOf(meta.fields[key]);
+    const spec = subqueryAggregateOf(meta.fields[key]);
     const temp = relTempField('field', key);
     if (!spec || lookup.temps.includes(temp)) {
       return;
@@ -998,7 +1022,7 @@ export class MongoDialect extends AbstractDialect {
   private aggregateStages<E>(meta: EntityMeta<E>, spec: RelationAggregateSpec, temp: string, field: string): Lookup {
     const relOpts = relationOf(meta, spec.relation as RelationKey<E>);
     const relMeta = getMeta(relOpts.entity());
-    const page = spec.page ?? {};
+    const page = spec.op === '$exists' ? EXISTENCE_PAGE : (spec.page ?? {});
     // A many-to-many's lookup runs over its junction's rows, each carrying its target: read as that
     // target, so the page's order and the aggregate reach the target's own fields.
     const targets = relOpts.through ? [{ $replaceRoot: { newRoot: { $arrayElemAt: [`$${REL_NESTED_KEY}`, 0] } } }] : [];
@@ -1033,12 +1057,14 @@ export class MongoDialect extends AbstractDialect {
   }
 
   /**
-   * The value a lookup left in `temp`, which holds no row at all where nothing matched: `0` for the
-   * aggregates that count something, and `null` for the ones with no value to report.
+   * The value a lookup left in `temp`, which holds no row at all where nothing matched, so it reads what
+   * {@link AGGREGATE_OPS} says over no rows. An existence is whether the lookup found its one row.
    */
   private tally(temp: string, op: RelationAggregateOp = '$count'): Record<string, unknown> {
-    const empty = op === '$count' || op === '$sum' ? 0 : null;
-    return { $ifNull: [{ $arrayElemAt: [`$${temp}.${AGGREGATE_VALUE_ALIAS}`, 0] }, empty] };
+    if (op === '$exists') {
+      return { $gt: [{ $size: `$${temp}` }, 0] };
+    }
+    return { $ifNull: [{ $arrayElemAt: [`$${temp}.${AGGREGATE_VALUE_ALIAS}`, 0] }, AGGREGATE_OPS[op].overNoRows] };
   }
 
   /**
@@ -1874,7 +1900,7 @@ export class MongoDialect extends AbstractDialect {
       this.appendAggregateField(meta, key, lookup);
       return this.columnOf(meta, key);
     }
-    if (aggregateOf(join.meta.fields[key])) {
+    if (subqueryAggregateOf(join.meta.fields[key])) {
       throw new UqlUsageError(
         `cannot $group by '${path.join('.')}' on MongoDB: a joined row's relation aggregate is not read`,
       );
@@ -2174,7 +2200,7 @@ function sortDirection(value: unknown): 1 | -1 {
  */
 function assertReadable<E>(meta: EntityMeta<E>, key: string): void {
   const field = meta.fields[key];
-  if (field?.computed && !aggregateOf(field)) {
+  if (field?.computed && !subqueryAggregateOf(field)) {
     throw new UqlUsageError(
       `cannot read '${meta.entity.name}.${key}' on MongoDB: a 'computed' field writing SQL is not something a document engine evaluates`,
     );

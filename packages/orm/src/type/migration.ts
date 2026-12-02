@@ -294,6 +294,9 @@ export interface DropSchemaOptions {
   readonly existing?: SchemaAST;
 }
 
+/** What one plan changes: the tables it creates, by name, and the diffs of those it alters. */
+export type SchemaChanges = { readonly created: readonly string[]; readonly altered: readonly SchemaDiff[] };
+
 /**
  * Interface for generating DDL statements from entity metadata
  */
@@ -310,6 +313,12 @@ export interface SchemaGenerator {
 
   /** The statements taking a table through `diff`; its rollback is `rollbackDiff(diff)`. */
   generateAlterTable(diff: SchemaDiff): string[];
+
+  /**
+   * One plan: the tables `created` names among `entities`, and the `altered` ones. Every table goes before any
+   * trigger or policy, which may read a table, or keep a column, another change of the same plan makes.
+   */
+  generateChanges(entities: readonly AbstractType<object>[], changes: SchemaChanges): string[];
 
   /**
    * The statements one migration builder operation runs as, one string each. An operation the engine

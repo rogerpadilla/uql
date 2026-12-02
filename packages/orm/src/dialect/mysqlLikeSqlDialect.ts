@@ -79,6 +79,7 @@ export const MYSQL_FEATURES: SqlDialectFeatures = {
     scope: 'schema',
     before: true,
     deferrable: false,
+    transitionTables: false,
   },
   namedLocks: 'session',
   rowSecurity: false,

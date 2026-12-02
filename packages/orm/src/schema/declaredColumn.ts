@@ -1,5 +1,5 @@
 import type { Except, FieldMeta, QuerySql } from '../type/index.js';
-import { declaresNotNull, fieldFamily } from '../util/field.util.js';
+import { declaresNotNull, fieldFamily, generatedExpression } from '../util/field.util.js';
 import { resolveColumnCanonicalType } from './canonicalType.js';
 import { schemaDefault } from './sqlExpression.js';
 import type { ColumnNode } from './types.js';
@@ -11,6 +11,7 @@ export function declaredColumn(
   field: FieldMeta,
   { name, compile }: { readonly name: string; readonly compile: (sql: QuerySql) => string },
 ): Except<ColumnNode, 'table'> {
+  const generated = generatedExpression(field);
   return {
     name,
     type: resolveColumnCanonicalType(field),
@@ -19,8 +20,8 @@ export function declaredColumn(
     isPrimaryKey: field.isId === true,
     isAutoIncrement: field.autoIncrement === true,
     isUnique: field.unique ?? false,
-    // A stamp is filled by a trigger, so it is a column like any other; only `stored: true` generates.
-    generatedAs: field.stored === true && field.computed ? compile(field.computed) : undefined,
+    // A stamp or a stored aggregate is kept by triggers, so it is a column like any other.
+    generatedAs: generated && compile(generated),
     comment: field.comment,
   };
 }

@@ -34,6 +34,12 @@ export type Column<O = unknown, V = unknown> = {
   readonly [COLUMN_TYPE]?: { readonly options: O; readonly value: V };
 };
 
+/**
+ * A relation's aggregate as a column of its own, which triggers on the related rows keep: what `.stored()` returns.
+ * Read, filtered, sorted and indexed as that column.
+ */
+export type StoredAggregate<V> = Column<{ readonly computed: QuerySql; readonly stored: true }, V>;
+
 /** The options a builder has written. */
 export type ColumnOptionsOf<C> = C extends Column<infer O> ? O : never;
 

@@ -3,7 +3,7 @@ import { getMeta, valueFieldOf } from '../entity/metadata/definition.js';
 import { relationOf } from '../entity/metadata/lookup.js';
 import type { EntityMeta, FieldMeta } from '../type/index.js';
 import { decodeDate } from '../util/date.js';
-import { aggregatedColumn, aggregateOf, columnFamily } from '../util/field.util.js';
+import { aggregatedColumn, subqueryAggregateOf, columnFamily } from '../util/field.util.js';
 import { cachedIn, definedEntries, isPlainObject } from '../util/object.util.js';
 import type { WireAnswer } from './wireCall.js';
 
@@ -201,9 +201,9 @@ function compared(condition: unknown, to: Convert): unknown {
   );
 }
 
-/** The field a field's value reads as: a relation aggregate's, none for a tally or a mean, which read as numbers. */
+/** The field a field's value reads as: a relation aggregate's, none for one answering as itself, which needs no conversion. */
 function readField<E>(meta: EntityMeta<E>, field: FieldMeta): FieldMeta | undefined {
-  const spec = aggregateOf(field);
+  const spec = subqueryAggregateOf(field);
   if (!spec) {
     return field;
   }

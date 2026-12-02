@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { Computed, Entity, f, Field } from '../entity/index.js';
 import { getMeta } from '../entity/index.js';
 import { User } from '../test/index.js';
+import type { RelationAggregateSpec } from '../type/index.js';
 import {
+  aggregatedColumn,
   aggregateField,
+  subqueryAggregateOf,
+  aggregateOwnAnswer,
   columnFamily,
   declaresNotNull,
   hasTriggers,
@@ -99,9 +103,46 @@ describe('aggregateField', () => {
     expect(declaresNotNull(aggregateField(items.avg((item) => item.amount)))).toBe(false);
   });
 
-  it('should declare a count and a sum NOT NULL', () => {
+  it('should declare an existence, a count and a sum NOT NULL', () => {
+    expect(declaresNotNull(aggregateField(items.exists()))).toBe(true);
     expect(declaresNotNull(aggregateField(items.count()))).toBe(true);
     expect(declaresNotNull(aggregateField(items.sum((item) => item.amount)))).toBe(true);
+  });
+
+  it('should hold no page on an existence, which one row answers', () => {
+    // @ts-expect-error an existence takes a $where alone
+    expect(subqueryAggregateOf(aggregateField(items.exists({ $limit: 1 })))).toEqual({
+      relation: 'items',
+      op: '$exists',
+    });
+    const spec: RelationAggregateSpec = {
+      relation: 'items',
+      op: '$count',
+      page: { $limit: 1 },
+    };
+    expect(spec.page).toEqual({ $limit: 1 });
+    // @ts-expect-error nor does the spec it declares
+    const paged: RelationAggregateSpec = { relation: 'items', op: '$exists', page: { $limit: 1 } };
+    expect(paged.op).toBe('$exists');
+  });
+});
+
+describe('aggregatedColumn', () => {
+  it('should answer as the column a value or a total reads, and as itself otherwise', () => {
+    expect(aggregatedColumn('$min', 'amount')).toBe('amount');
+    expect(aggregatedColumn('$max', 'amount')).toBe('amount');
+    expect(aggregatedColumn('$sum', 'amount')).toBe('amount');
+    expect(aggregatedColumn('$avg', 'amount')).toBeUndefined();
+    expect(aggregatedColumn('$count', undefined)).toBeUndefined();
+    expect(aggregatedColumn('$exists', undefined)).toBeUndefined();
+  });
+
+  it('should read an existence as a boolean and a mean as a double', () => {
+    expect(aggregateOwnAnswer('$exists')).toEqual({ type: Boolean });
+    expect(aggregateOwnAnswer('$count')).toEqual({ type: Number });
+    expect(aggregateOwnAnswer('$avg')).toEqual({ type: Number, columnType: 'double' });
+    // A value aggregate always names its column; read without one, it is a number.
+    expect(aggregateOwnAnswer('$sum')).toEqual({ type: Number });
   });
 });
 

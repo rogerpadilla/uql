@@ -202,10 +202,10 @@ export interface RowLockFeatures {
 /** What a SQL engine can do beyond {@link DialectFeatures}, read where a statement is built. */
 export interface SqlDialectFeatures extends DialectFeatures {
   /**
-   * How a `$sort` states where nulls land: the `NULLS FIRST/LAST` clause, a leading `IS NULL` term
-   * (MySQL, MariaDB), or a leading `CASE` (SQL Server, which has no orderable boolean).
+   * How a `$sort` states where nulls land: the `NULLS FIRST/LAST` clause, or a leading `IS NULL` term
+   * (MySQL, MariaDB, SQL Server).
    */
-  readonly nullsOrdering: 'clause' | 'expression' | 'case';
+  readonly nullsOrdering: 'clause' | 'expression';
   /**
    * Whether a fulltext index's heavier column needs a fulltext index of its own to be scored by, as
    * MySQL's `MATCH` does, which reads only an index over exactly its columns.
@@ -292,6 +292,12 @@ export interface TriggerFeatures {
   readonly before: boolean;
   /** Whether it can be deferred to commit, as a Postgres constraint trigger is; nowhere else can. */
   readonly deferrable: boolean;
+  /**
+   * Whether a row-based engine can also fire once per statement, over transition tables it names: Postgres's
+   * `REFERENCING NEW TABLE AS inserted`. A generated trigger that would otherwise write once per row - a stored
+   * aggregate's - fires so where it can, as it always does under `'eachStatement'`.
+   */
+  readonly transitionTables: boolean;
 }
 
 /**
@@ -479,10 +485,10 @@ export interface SqlQueryDialect {
 
 /**
  * The aggregates a relation reads, spelled as the query language spells them, so a `computed` field, an
- * aggregate query and MongoDB's own `$group` all name one the same way. `$count` and `$sum` are the two
- * a row change turns into a delta.
+ * aggregate query and MongoDB's own `$group` all name one the same way, and `$exists`, whether it holds a
+ * row at all. `$count` and `$sum` are the two a row change turns into a delta.
  */
-export type RelationAggregateOp = QueryAggregateOp;
+export type RelationAggregateOp = QueryAggregateOp | '$exists';
 
 /**
  * One aggregate as every renderer reads it: its op, the field it reads - none counts the rows - and the
@@ -495,23 +501,32 @@ export type AggregateCall<E = object> = {
   readonly where?: QueryWhere<E>;
 };
 
-/** What a relation aggregate reads: how many rows, or one of the target's columns, or its distance to `search`. */
+/**
+ * What a relation aggregate reads: whether there is a row, how many, or one of the target's columns, or
+ * its distance to `search`.
+ */
 export type RelationAggregateProjection =
+  | { readonly op: '$exists'; readonly field?: never; readonly search?: never }
   | { readonly op: '$count'; readonly field?: never; readonly search?: never }
   | {
-      readonly op: Exclude<RelationAggregateOp, '$count'>;
+      readonly op: Exclude<QueryAggregateOp, '$count'>;
       readonly field: string;
       readonly search?: QueryVectorQuery;
     };
 
 /**
  * A relation aggregate as a `computed` field holds it: an {@link AggregateCall} over the rows of the
- * relation it names, capped where it declared a page. A distance is a `$sort`'s, which pages nothing.
+ * relation it names, capped where it declared a page. A distance is a `$sort`'s, which pages nothing, and
+ * one row answers an existence, which takes none.
  */
 export type RelationAggregateSpec = RelationAggregateProjection &
   Pick<AggregateCall, 'where'> & { readonly relation: string } & (
     | { readonly page?: never }
-    | { readonly page: RelationAggregatePage; readonly search?: never }
+    | {
+        readonly page: RelationAggregatePage;
+        readonly op: Exclude<RelationAggregateOp, '$exists'>;
+        readonly search?: never;
+      }
   );
 
 /** The page of a relation's rows an aggregate reads, and the order picking them. */

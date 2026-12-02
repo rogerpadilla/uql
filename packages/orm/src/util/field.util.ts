@@ -6,9 +6,10 @@ import {
   type FieldMeta,
   type FieldOptions,
   type NumericColumnType,
-  type QueryAggregateOp,
+  type QuerySql,
   type StampEvent,
   RelationAggregate,
+  type RelationAggregateOp,
   type RelationAggregateSpec,
 } from '../type/index.js';
 import { definedEntries, getKeys } from './object.util.js';
@@ -86,27 +87,70 @@ export function stampEvents(field: FieldOptions): readonly StampEvent[] | undefi
 }
 
 /**
- * The relation aggregate a field computes, where it computes one rather than writing SQL: what it
- * reads, off which relation, narrowed and capped how. Every engine renders it from this - a correlated
- * subquery on SQL, a lookup on MongoDB - so both read the same declaration rather than parsing SQL.
+ * The relation aggregate a field reads on each query, where it computes one rather than writing SQL: what
+ * it reads, off which relation, narrowed and capped how. Every engine renders it from this - a correlated
+ * subquery on SQL, a lookup on MongoDB - so both read the same declaration rather than parsing SQL. A
+ * stored one is a column, read like any other: see {@link storedAggregateOf}.
  */
-export function aggregateOf(field: FieldOptions | undefined): RelationAggregateSpec | undefined {
+export function subqueryAggregateOf(field: FieldOptions | undefined): RelationAggregateSpec | undefined {
   const computed = field?.computed;
-  return computed instanceof RelationAggregate ? computed.spec : undefined;
+  return computed instanceof RelationAggregate && !field?.stored ? computed.spec : undefined;
 }
+
+/** The relation aggregate a field stores, a column triggers on the related rows keep. */
+export function storedAggregateOf(field: FieldOptions | undefined): RelationAggregate | undefined {
+  const computed = field?.computed;
+  return computed instanceof RelationAggregate && field?.stored === true ? computed : undefined;
+}
+
+/** The expression a generated column holds: a stored one's, but an aggregate's, which triggers keep instead. */
+export function generatedExpression(field: FieldOptions): QuerySql | undefined {
+  const { computed } = field;
+  return field.stored === true && computed && !(computed instanceof RelationAggregate) ? computed : undefined;
+}
+
+/** The field an aggregate answering as itself reads back as, whatever column it read. */
+type OwnAnswer = Pick<FieldOptions, 'type' | 'columnType'>;
 
 /**
- * The column an aggregate answers as: a tally or a mean is a number whatever it read, which `undefined` says, and the
- * rest answer as the column they read, so a `SUM` over a wide integer stays exact. The run-time twin of `QueryAggregateFnResult`.
+ * What one aggregate answers as, what a relation aggregate reads where the relation holds no row, and whether a write
+ * moves it by what that write changed alone, so triggers can keep it stored.
  */
-export function aggregatedColumn(op: QueryAggregateOp, key: string | undefined): string | undefined {
-  return op === '$count' || op === '$avg' ? undefined : key;
+type AggregateSemantics = {
+  readonly answers: OwnAnswer | 'column' | 'total';
+  readonly overNoRows: boolean | number | null;
+  readonly storable: boolean;
+};
+
+/**
+ * Every aggregate's semantics, one entry per op. An existence, a count or a mean answers as itself; `$min` and
+ * `$max` as the column they read; `$sum` as that column widened to a `total`, so a `SUM` over a wide integer stays
+ * exact. Over no related row, a relation's `$sum` reads `0`, as a query's over no rows does not. The run-time twin
+ * of `QueryAggregateFnResult` and `RelationRef`.
+ */
+export const AGGREGATE_OPS = {
+  $exists: { answers: { type: Boolean }, overNoRows: false, storable: false },
+  $count: { answers: { type: Number }, overNoRows: 0, storable: true },
+  $avg: { answers: { type: Number, columnType: 'double' }, overNoRows: null, storable: false },
+  $sum: { answers: 'total', overNoRows: 0, storable: true },
+  $min: { answers: 'column', overNoRows: null, storable: false },
+  $max: { answers: 'column', overNoRows: null, storable: false },
+} as const satisfies Readonly<Record<RelationAggregateOp, AggregateSemantics>>;
+
+/** The column an aggregate answers as, kept or totalled, or `undefined` where it answers as itself. */
+export function aggregatedColumn(op: RelationAggregateOp, key: string | undefined): string | undefined {
+  return typeof AGGREGATE_OPS[op].answers === 'string' ? key : undefined;
 }
 
-/** An aggregate as a computed field holds it: `null` where the relation holds no row, but for a count or a sum. */
+/** What an aggregate reading no column answers as: its own type, or a number for one that names no column. */
+export function aggregateOwnAnswer(op: RelationAggregateOp): OwnAnswer {
+  const { answers } = AGGREGATE_OPS[op];
+  return typeof answers === 'string' ? { type: Number } : answers;
+}
+
+/** An aggregate as a computed field holds it: nullable where it reads `null` over no related row. */
 export function aggregateField(aggregate: RelationAggregate): FieldOptions {
-  const { op } = aggregate.spec;
-  return { computed: aggregate, ...(op !== '$count' && op !== '$sum' && { nullable: true }) };
+  return { computed: aggregate, ...(AGGREGATE_OPS[aggregate.spec.op].overNoRows === null && { nullable: true }) };
 }
 
 /**
@@ -182,7 +226,7 @@ export function fieldKeys<E>(meta: EntityMeta<E>, pick: (field: FieldMeta) => un
  * does, and a relation is loaded only when a query asks for it. Naming one in `$select` reads it, whatever the default.
  */
 export function defaultReadKeys<E>(meta: EntityMeta<E>): readonly FieldKey<E>[] {
-  return meta.readKeys ?? fieldKeys(meta, (field) => field.eager ?? !aggregateOf(field));
+  return meta.readKeys ?? fieldKeys(meta, (field) => field.eager ?? !subqueryAggregateOf(field));
 }
 
 /** A JSON key a path may name, unanchored, for a pattern that reads one inside a name. */

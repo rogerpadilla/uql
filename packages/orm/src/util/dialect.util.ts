@@ -12,7 +12,6 @@ import {
   type FieldKey,
   type FieldOptions,
   type FieldUpdateOp,
-  type FilterOptions,
   type JsonArrayUpdateOp,
   type JsonScalar,
   type JsonUpdateOp,
@@ -49,7 +48,7 @@ import {
   jsonKey,
   jsonPathKeys,
 } from './field.util.js';
-import { withDeleted } from './filters.util.js';
+import { mergeFilters, withDeleted } from './filters.util.js';
 import {
   entityName,
   getKeys,
@@ -61,7 +60,7 @@ import {
   isRecord,
   someKey,
 } from './object.util.js';
-import { asWhere, conjuncts, policyWhere, withContextValues } from './policy.util.js';
+import { asWhere, conjuncts, policyWhere } from './policy.util.js';
 import { assertNoUndefined, whereAnd } from './query.util.js';
 import { UqlSecurityError, UqlUsageError } from './uqlError.js';
 
@@ -585,30 +584,6 @@ export function applyFilters<E>(meta: EntityMeta<E>, whereMap: QueryWhere<E>, op
   const merged = mergeFilters(meta, whereMap, opts);
   const scope = meta.policies?.length ? policyWhere(meta, accessOf(meta, opts), '$old', getContext()) : undefined;
   return scope === undefined || scope === true ? merged : whereAnd(merged, conjuncts(asWhere(meta, scope)));
-}
-
-/** `$where` with the entity's active filters merged in, a filter yielding to a `$where` on its key. */
-export function mergeFilters<E>(meta: EntityMeta<E>, whereMap: QueryWhere<E>, opts?: StatementOptions): QueryWhere<E> {
-  if (!meta.filters) {
-    return whereMap;
-  }
-  const result: Record<string, unknown> = { ...whereMap };
-  for (const [name, filter] of Object.entries(meta.filters)) {
-    const active = opts?.filters !== false && (opts?.filters?.[name] ?? filter.default !== false);
-    const condition: Record<string, unknown> = (active && filterCondition(filter)) || {};
-    for (const key of getKeys(condition)) {
-      if (result[key] === undefined) {
-        result[key] = condition[key];
-      }
-    }
-  }
-  return result as QueryWhere<E>;
-}
-
-/** A filter's condition under the ambient context, `undefined` where it reads what the context lacks, which skips it. */
-function filterCondition<E>(filter: FilterOptions<E>): QueryWhere<E> | undefined {
-  const context = getContext();
-  return typeof filter.where === 'function' ? filter.where(context) : withContextValues(filter.where, context);
 }
 
 /**

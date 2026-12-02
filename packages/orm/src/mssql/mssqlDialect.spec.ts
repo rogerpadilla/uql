@@ -43,9 +43,14 @@ class Shout {
 const MSSQL_LOCK_WAITS: Readonly<Record<QueryLockWait, string>> = { block: '', skip: ', READPAST', nowait: ', NOWAIT' };
 
 class MsSqlDialectSpec extends AbstractSqlDialectSpec {
-  /** SQL Server has neither `NULLS FIRST` nor an orderable boolean, so the placement is a `CASE`. */
+  /** SQL Server has no `NULLS FIRST`, so the placement is a leading term of its own. */
   protected override expectedNullsOrdering(column: string): string {
-    return `CASE WHEN ${column} IS NULL THEN 0 ELSE 1 END, ${column} DESC`;
+    return `${this.expectedPredicateValue(`${column} IS NOT NULL`)}, ${column} DESC`;
+  }
+
+  /** T-SQL has no boolean value, so a predicate reads as the `BIT` a boolean column holds. */
+  protected override expectedPredicateValue(predicate: string): string {
+    return `CASE WHEN ${predicate} THEN 1 ELSE 0 END`;
   }
 
   /** `N'...'` quoting, and a `BIT` written as an integer. */

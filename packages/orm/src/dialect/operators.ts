@@ -16,7 +16,7 @@ import {
   REF_KEY,
   VECTOR_QUERY_KEYS,
 } from '../type/index.js';
-import { aggregateOf, isInlinedExpression } from '../util/field.util.js';
+import { subqueryAggregateOf, isInlinedExpression } from '../util/field.util.js';
 import { getKeys, hasKeys, isOperatorKey, isPlainObject, isRecord, someKey } from '../util/object.util.js';
 import { escapeRegExp } from '../util/string.util.js';
 import { kindOf, UqlUsageError } from '../util/uqlError.js';
@@ -91,7 +91,12 @@ export function fieldsRead<E>(meta: EntityMeta<E>, where: QueryWhere<E>): Readon
       }
       const [root] = key.split('.');
       const field = meta.fields[root];
-      if (isOperatorKey(key) || meta.relations[root] || aggregateOf(field) || (field && isInlinedExpression(field))) {
+      if (
+        isOperatorKey(key) ||
+        meta.relations[root] ||
+        subqueryAggregateOf(field) ||
+        (field && isInlinedExpression(field))
+      ) {
         return false;
       }
       read.add(root);

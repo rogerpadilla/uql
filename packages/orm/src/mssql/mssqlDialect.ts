@@ -70,7 +70,7 @@ const MSSQL_FEATURES: SqlDialectFeatures = {
   rowLocks: { of: true, withWindow: true, placement: 'tableHint' },
   reportsWrites: ['insert', 'update', 'delete', 'upsert'],
   nullsSortLowest: true,
-  nullsOrdering: 'case',
+  nullsOrdering: 'expression',
   textSearchReadsIndex: false,
   textScoreIndexes: false,
   orderedJsonAggregates: true,
@@ -87,6 +87,7 @@ const MSSQL_FEATURES: SqlDialectFeatures = {
     scope: 'schema',
     before: false,
     deferrable: false,
+    transitionTables: false,
   },
   namedLocks: 'transaction',
   rowSecurity: false,
@@ -150,6 +151,11 @@ export class MsSqlDialect extends MergeSqlDialect {
   }
 
   override readonly booleanLiteral = 'integer';
+
+  /** T-SQL has no boolean value, so a predicate reads as the `BIT` a boolean column holds. */
+  protected override predicateValue(predicate: string): string {
+    return `CASE WHEN ${predicate} THEN 1 ELSE 0 END`;
+  }
 
   /**
    * The clock in UTC, since `CURRENT_TIMESTAMP` is local time in the server's zone. No v7: `NEWSEQUENTIALID()` is

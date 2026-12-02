@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Computed, Entity, f, Field, ManyToMany, ManyToOne, OneToMany } from '../entity/index.js';
+import { Computed, Entity, f, Field, getMeta, ManyToMany, ManyToOne, OneToMany } from '../entity/index.js';
 import { PostgresDialect } from '../postgres/postgresDialect.js';
 import { untypedColumn } from '../test/spec.util.js';
 import type { Query, QueryAggregate } from '../type/index.js';
@@ -179,18 +179,25 @@ describe('relation aggregate', () => {
     );
   });
 
-  /** The subquery is spliced into each read, so there is nothing for a generated column to hold. */
-  it('should refuse to store one', () => {
-    expect(() => {
-      @Entity()
-      class Stored {
-        @Field(f.number().autoIncrement()) id?: number;
-        @OneToMany(() => Task, { mappedBy: (task) => task.project }) tasks?: Task[];
-        @Field(untypedColumn({ computed: memberRefs<{ tasks: Task[] }>().tasks.count(), stored: true }))
-        readonly taskCount?: number;
-      }
-      return Stored;
-    }).toThrow("cannot be 'stored'");
+  /** `stored: true` is `.stored()`'s data form: a column its triggers keep, read as one. */
+  it('should store one through its data form, as `.stored()` does', () => {
+    @Entity()
+    class StoredTask {
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(f.number().nullable()) storedId?: number | null;
+    }
+    @Entity()
+    class Stored {
+      @Field(f.number().autoIncrement()) id?: number;
+      @OneToMany(() => StoredTask, { references: (stored, task) => [{ local: stored.id, foreign: task.storedId }] })
+      tasks?: StoredTask[];
+      @Field(untypedColumn({ computed: memberRefs<{ tasks: StoredTask[] }>().tasks.count(), stored: true }))
+      readonly taskCount?: number;
+    }
+    expect(getMeta(Stored).fields.taskCount).toMatchObject({ type: Number, stored: true });
+    const ctx = dialect.createContext();
+    dialect.find(ctx, Stored, { $select: { taskCount: true } });
+    expect(ctx.sql).toBe('SELECT "taskCount" FROM "Stored"');
   });
 
   /** Read off a definition's refs, an aggregate names no entity: it renders only inside its own. */

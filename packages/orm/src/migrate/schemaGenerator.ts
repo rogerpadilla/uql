@@ -38,6 +38,7 @@ import type {
   RebuiltTable,
   Rename,
   StoredDefinition,
+  SchemaChanges,
   SchemaDiff,
   SchemaGenerator,
   AbstractType,
@@ -51,6 +52,7 @@ import { formatDefaultValue, sameDefault } from './ddl/defaultSql.js';
 import { type IndexDdl, indexDdlFor, type TableDdl, tableDdlFor } from './ddl/index.js';
 import { rebuildRefusal } from './ddl/tableDdl.js';
 import { rebuildTable } from './ddl/tableRebuild.js';
+import { aggregateTriggers, keptAggregatesByRows, stampTriggers } from './generatedTriggers.js';
 import {
   columnForeignKey,
   columnIndex,
@@ -62,7 +64,7 @@ import { indexNodeToSchema } from './generator/indexNodeToSchema.js';
 import { assertIndexPredicate } from './indexPredicate.js';
 import { dropPolicy, policyTriggers, renderPolicies } from './policySql.js';
 import { added, alterations, dropped, needsRebuild, newlyRequired, nonEmpty, sides } from './schemaChange.js';
-import { dropTrigger, dropTriggerBody, namesAny, renderTrigger, stampTriggers } from './triggerSql.js';
+import { dropTrigger, dropTriggerBody, namesAny, renderTrigger } from './triggerSql.js';
 
 /** The SQL schema generator, one for every SQL engine, its spellings taken from the dialect and its DDL classes. */
 export class SqlSchemaGenerator implements SchemaGenerator {
@@ -109,6 +111,7 @@ export class SqlSchemaGenerator implements SchemaGenerator {
   buildAST(entities: readonly AbstractType<object>[]): SchemaAST {
     const { dialect } = this;
     const columnType = (field: FieldMeta) => canonicalToSql(resolveColumnCanonicalType(field), dialect);
+    const kept = keptAggregatesByRows(entities);
     return buildSchemaAST(entities, {
       // The alias, not `resolveTableName`: a node holds its schema apart, so a name derived from it is one identifier.
       resolveTableName: (meta) => dialect.resolveTableAlias(meta),
@@ -120,10 +123,14 @@ export class SqlSchemaGenerator implements SchemaGenerator {
         return dialect.compileDdl(where, entity);
       },
       defaultForeignKeyAction: this.defaultForeignKeyAction,
+      // A stored aggregate's triggers last, so adding one shifts no unnamed trigger's position, which names it.
       renderTriggers: (meta) =>
-        [...(meta.triggers ?? []), ...stampTriggers(dialect, meta), ...policyTriggers(dialect, meta, columnType)].map(
-          (trigger, i) => renderTrigger(dialect, meta, trigger, i),
-        ),
+        [
+          ...(meta.triggers ?? []),
+          ...stampTriggers(dialect, meta),
+          ...policyTriggers(dialect, meta, columnType),
+          ...aggregateTriggers(dialect, meta, kept.get(meta.entity) ?? []),
+        ].map((trigger, i) => renderTrigger(dialect, meta, trigger, i)),
       renderPolicies: (meta) => renderPolicies(dialect, meta, columnType),
       textScoreIndexes: dialect.features.textScoreIndexes,
       vectorIndexRequiresNotNull: this.features.vectorIndexRequiresNotNull,
@@ -135,34 +142,49 @@ export class SqlSchemaGenerator implements SchemaGenerator {
    * cyclic. SQLite keeps them inline: it cannot add one later, and resolves a forward reference lazily.
    */
   generateCreateSchema(entities: readonly AbstractType<object>[], options: CreateSchemaOptions = {}): string[] {
+    return inOrder([this.createPhases(entities, options)]);
+  }
+
+  /** The tables created first, then the alters, then what reads them all: see {@link Phases}. */
+  generateChanges(entities: readonly AbstractType<object>[], { created, altered }: SchemaChanges): string[] {
+    return inOrder([
+      ...(created.length ? [this.createPhases(entities, { only: created })] : []),
+      ...altered.map((diff) => this.alterPhases(diff)),
+    ]);
+  }
+
+  private createPhases(entities: readonly AbstractType<object>[], options: CreateSchemaOptions): Phases {
     const tables = this.orderedTables(entities, 'create', options.only);
     // Inline only where a constraint cannot be added afterwards, which is what makes the cyclic case work elsewhere.
     const inline = this.features.rebuildsTables;
-    return [
-      // Namespaces first: a qualified `CREATE TABLE` fails against a schema nobody created.
-      ...this.createNamespaces(tables),
-      ...tables.flatMap((table) =>
-        this.generateCreateTableFromNode(inline ? table : { ...table, outgoingRelations: [] }, options),
-      ),
-      ...(inline
-        ? []
-        : tables.flatMap((table) =>
-            table.outgoingRelations.map((relation) =>
-              this.addForeignKeySql(qualifyName(table.name, table.schema), foreignKeyOf(relation)),
-            ),
-          )),
-      // Triggers last: each needs its own table, and a body may read any other the same schema just made.
-      ...terminated(tables.flatMap((table) => table.triggers.flatMap((trigger) => trigger.statements))),
-      // Policies after them, a membership read through a table the same schema just made included.
-      ...tables.flatMap((table) => [
-        ...(table.rowSecurity
-          ? this.tableDdl.rowSecurity(qualifyName(table.name, table.schema), table.rowSecurity)
-          : []),
-        ...terminated(table.policies.flatMap((policy) => policy.statements)),
-      ]),
-      // Each new materialized view filled last, from tables that now exist, so it never reads empty.
-      ...this.viewFills(entities, tables),
-    ];
+    return {
+      tables: [
+        // Namespaces first: a qualified `CREATE TABLE` fails against a schema nobody created.
+        ...this.createNamespaces(tables),
+        ...tables.flatMap((table) =>
+          this.generateCreateTableFromNode(inline ? table : { ...table, outgoingRelations: [] }, options),
+        ),
+        ...(inline
+          ? []
+          : tables.flatMap((table) =>
+              table.outgoingRelations.map((relation) =>
+                this.addForeignKeySql(qualifyName(table.name, table.schema), foreignKeyOf(relation)),
+              ),
+            )),
+      ],
+      readers: [
+        ...terminated(tables.flatMap((table) => table.triggers.flatMap((trigger) => trigger.statements))),
+        // Policies after the triggers, a membership read through a table the same plan just made included.
+        ...tables.flatMap((table) => [
+          ...(table.rowSecurity
+            ? this.tableDdl.rowSecurity(qualifyName(table.name, table.schema), table.rowSecurity)
+            : []),
+          ...terminated(table.policies.flatMap((policy) => policy.statements)),
+        ]),
+        // Each new materialized view filled last, from tables that now exist, so it never reads empty.
+        ...this.viewFills(entities, tables),
+      ],
+    };
   }
 
   /** Each materialized view among `tables` filled from its query, a view after the views it reads. */
@@ -246,6 +268,10 @@ export class SqlSchemaGenerator implements SchemaGenerator {
    * MySQL refuses to rename or drop under one. An alter is its drop, then its add.
    */
   generateAlterTable(diff: SchemaDiff): string[] {
+    return inOrder([this.alterPhases(diff)]);
+  }
+
+  private alterPhases(diff: SchemaDiff): Phases {
     const { tableName, primaryKey, columns, rebuild } = diff;
     const fills = this.defaultFills(columns);
     const moved = [
@@ -274,38 +300,41 @@ export class SqlSchemaGenerator implements SchemaGenerator {
     ];
     const policyCreates = [...before, ...terminated(sides(policies, 'to').flatMap((policy) => policy.statements))];
     if (rebuild) {
-      return [
-        ...triggerDrops,
-        ...rebuildTable(this.dialect, tableName, rebuild, { renames: diff.renamedColumns ?? [], fills }),
-        ...triggerCreates,
-      ];
+      return {
+        tables: [
+          ...triggerDrops,
+          ...rebuildTable(this.dialect, tableName, rebuild, { renames: diff.renamedColumns ?? [], fills }),
+        ],
+        readers: triggerCreates,
+      };
     }
     const target = this.escapeId(tableName);
     const [dropKey, addKey] = this.tableDdl.replacePrimaryKey(tableName, primaryKey?.from, primaryKey?.to);
-    return [
-      ...policyDrops,
-      ...triggerDrops,
-      ...sides(diff.foreignKeys, 'from').map((foreignKey) =>
-        this.tableDdl.dropForeignKey(tableName, constraintNameOf(tableName, foreignKey)),
-      ),
-      ...dropKey,
-      ...sides(diff.indexes, 'from').map((index) => this.tableDdl.dropIndex(tableName, index.name)),
-      ...sides(diff.checks, 'from').map((check) => this.dropCheckSql(tableName, check)),
-      ...(diff.renamedColumns ?? []).map(({ from, to }) => this.tableDdl.renameColumn(tableName, from, to)),
-      ...added(columns).flatMap((column) => this.addColumnStatements(tableName, column)),
-      ...[...fills].map(([column, value]) => {
-        const name = this.escapeId(column);
-        return `UPDATE ${target} SET ${name} = ${value} WHERE ${name} IS NULL;`;
-      }),
-      ...this.tableDdl.alterColumns(tableName, alterations(columns)),
-      ...addKey,
-      ...dropped(columns).flatMap((column) => this.tableDdl.dropColumn(tableName, column.name)),
-      ...this.addIndexStatements(tableName, sides(diff.indexes, 'to')),
-      ...sides(diff.foreignKeys, 'to').map((foreignKey) => this.addForeignKeySql(tableName, foreignKey)),
-      ...sides(diff.checks, 'to').map((check) => this.addCheckSql(tableName, check)),
-      ...triggerCreates,
-      ...policyCreates,
-    ];
+    return {
+      tables: [
+        ...policyDrops,
+        ...triggerDrops,
+        ...sides(diff.foreignKeys, 'from').map((foreignKey) =>
+          this.tableDdl.dropForeignKey(tableName, constraintNameOf(tableName, foreignKey)),
+        ),
+        ...dropKey,
+        ...sides(diff.indexes, 'from').map((index) => this.tableDdl.dropIndex(tableName, index.name)),
+        ...sides(diff.checks, 'from').map((check) => this.dropCheckSql(tableName, check)),
+        ...(diff.renamedColumns ?? []).map(({ from, to }) => this.tableDdl.renameColumn(tableName, from, to)),
+        ...added(columns).flatMap((column) => this.addColumnStatements(tableName, column)),
+        ...[...fills].map(([column, value]) => {
+          const name = this.escapeId(column);
+          return `UPDATE ${target} SET ${name} = ${value} WHERE ${name} IS NULL;`;
+        }),
+        ...this.tableDdl.alterColumns(tableName, alterations(columns)),
+        ...addKey,
+        ...dropped(columns).flatMap((column) => this.tableDdl.dropColumn(tableName, column.name)),
+        ...this.addIndexStatements(tableName, sides(diff.indexes, 'to')),
+        ...sides(diff.foreignKeys, 'to').map((foreignKey) => this.addForeignKeySql(tableName, foreignKey)),
+        ...sides(diff.checks, 'to').map((check) => this.addCheckSql(tableName, check)),
+      ],
+      readers: [...triggerCreates, ...policyCreates],
+    };
   }
 
   /** `CONSTRAINT <name> CHECK (...)`, in a `CREATE TABLE`, after `ADD`, or inline where a column brings it. */
@@ -655,6 +684,17 @@ function kept<T extends OwnedSchema>(desired: readonly T[], current: readonly T[
 /** Statements as a migration runs them, each ended. */
 function terminated(statements: readonly string[]): string[] {
   return statements.map((sql) => `${sql};`);
+}
+
+/**
+ * A change in two phases: its tables, and what reads them - triggers, policies, a view's fill - which may read any
+ * table the plan touches, so it waits for every table of the plan, a column another table's trigger keeps included.
+ */
+type Phases = { readonly tables: readonly string[]; readonly readers: readonly string[] };
+
+/** Every change's tables, then every change's readers. */
+function inOrder(changes: readonly Phases[]): string[] {
+  return [...changes.flatMap((change) => change.tables), ...changes.flatMap((change) => change.readers)];
 }
 
 /**

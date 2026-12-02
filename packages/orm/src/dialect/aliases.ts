@@ -31,6 +31,11 @@ export const AGGREGATE_PAGE_ALIAS = `${OWNED_PREFIX}_page`;
  */
 export const AGGREGATE_VALUE_ALIAS = `${OWNED_PREFIX}_value`;
 
+/** A stored aggregate's trigger, once per statement: each row's change, and each parent's sum of them, by key. */
+export const AGGREGATE_CHANGE_ALIAS = `${OWNED_PREFIX}_change`;
+export const AGGREGATE_DELTA_ALIAS = `${OWNED_PREFIX}_delta`;
+export const aggregateDeltaKey = (position: number): string => `${OWNED_PREFIX}_k${position}`;
+
 /** Beside each MongoDB `$sum`, how many values it read: `$sum` answers 0 over none, where SQL answers null. */
 export const SUM_COUNT_ALIAS = `${OWNED_PREFIX}_count`;
 

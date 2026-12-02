@@ -389,6 +389,10 @@ export class MeasureUnitCategory extends BaseEntity {
   @Computed((category) => category.measureUnits.count())
   readonly unitCount?: number;
 
+  /** Whether it holds a unit: the subquery stops at the first row, where the count above reads them all. */
+  @Computed((category) => category.measureUnits.exists())
+  readonly hasUnits?: boolean;
+
   @Field(
     f
       .number()
@@ -483,6 +487,10 @@ export class Item extends BaseEntity {
    */
   @Computed((item) => item.tags.count())
   readonly tagsCount?: number;
+
+  /** Whether a tag names it, read off the junction's rows as the count is. */
+  @Computed((item) => item.tags.exists())
+  readonly tagged?: boolean;
 }
 
 @Entity()

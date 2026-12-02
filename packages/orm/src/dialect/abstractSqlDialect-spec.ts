@@ -1978,6 +1978,27 @@ export abstract class AbstractSqlDialectSpec implements Spec {
     );
   }
 
+  /** A relation's existence is a field: the `EXISTS` a relation filter reads, wherever the field is named. */
+  shouldComputeARelationExistence() {
+    const e = this.dialect.escapeIdChar;
+    const res = this.exec((ctx) =>
+      this.dialect.find(ctx, Item, { $select: { id: 1, tagged: 1 }, $sort: { tagged: -1 } }),
+    );
+    const selected = this.expectedPredicateValue(
+      `EXISTS (SELECT 1 FROM ${e}ItemTag${e} WHERE ${e}ItemTag${e}.${e}itemId${e} = ${e}Item${e}.${e}id${e})`,
+    );
+    // The ordering's subquery claims an alias of its own, as a count's does.
+    const ordered = this.expectedPredicateValue(
+      `EXISTS (SELECT 1 FROM ${e}ItemTag${e} ${e}ItemTag_2${e} WHERE ${e}ItemTag_2${e}.${e}itemId${e} = ${e}Item${e}.${e}id${e})`,
+    );
+    expect(res.sql).toBe(`SELECT ${e}id${e}, ${selected} ${e}tagged${e} FROM ${e}Item${e} ORDER BY ${ordered} DESC`);
+  }
+
+  /** How a predicate reads as a value: itself, where the engine has a boolean type. */
+  protected expectedPredicateValue(predicate: string): string {
+    return predicate;
+  }
+
   shouldFind$selectDeep() {
     const e = this.dialect.escapeIdChar;
     let res = this.exec((ctx) =>

@@ -1,6 +1,6 @@
 import { readsPastPolicies } from '../context/context.js';
 import { getMeta } from '../entity/index.js';
-import { assertOwnRows } from '../entity/metadata/lookup.js';
+import { assertOwnRows, readsRelations } from '../entity/metadata/lookup.js';
 import type {
   DialectFeatures,
   DialectName,
@@ -17,15 +17,14 @@ import type {
   ContextRef,
 } from '../type/index.js';
 import { ENGINE_NAMES, type EngineName, parseQueryLock } from '../type/index.js';
-import { QuerySql } from '../type/querySql.js';
-import { applyFilters, mergeFilters } from '../util/dialect.util.js';
-import { aggregateOf, definedEntries, entityName, someKey } from '../util/index.js';
+import { applyFilters } from '../util/dialect.util.js';
+import { mergeFilters } from '../util/filters.util.js';
+import { definedEntries, entityName } from '../util/index.js';
 import { enforcementOf, type PolicyEnforcement } from '../util/policy.util.js';
 import { assertNoUndefined, assertWhere } from '../util/query.util.js';
 import { qualifyName } from '../util/sql.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { OWNED_PREFIX } from './aliases.js';
-import { groupClauses, isGroupOp } from './operators.js';
 
 /**
  * Options for initializing a dialect.
@@ -233,13 +232,4 @@ export abstract class AbstractDialect {
     const held = this.policies.scopes && !readsPastPolicies();
     return held ? applyFilters(meta, where, opts) : mergeFilters(meta, where, opts);
   }
-}
-
-/** Whether `where` reads a relation of `meta` at any depth, by its key or a relation aggregate. */
-export function readsRelations<E>(meta: EntityMeta<E>, where: QueryWhere<E>): boolean {
-  return someKey(where, (key) =>
-    isGroupOp(key)
-      ? groupClauses(key, where[key]).some((it) => !(it instanceof QuerySql) && readsRelations(meta, it))
-      : !!meta.relations[key] || aggregateOf(meta.fields[key]) !== undefined,
-  );
 }

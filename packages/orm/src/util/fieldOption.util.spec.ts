@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { Computed, Entity, f, Field } from '../entity/index.js';
 import { untypedColumn } from '../test/spec.util.js';
 import { fieldOptionConflict } from './fieldOption.util.js';
-import { sql } from './sql.js';
+import { memberRefs, sql } from './sql.js';
 
 // It would otherwise surface wherever the schema is next built, which on SQL Server is a query.
 it('should report a column type written out as SQL that interpolates', () => {
@@ -153,4 +153,11 @@ it("should refuse a JSON column's default written as the JSON text of a value", 
   );
   expect(fieldOptionConflict({ type: 'jsonb', defaultValue: 'draft' })).toBeUndefined();
   expect(fieldOptionConflict({ type: 'jsonb', defaultValue: {} })).toBeUndefined();
+});
+
+it("should refuse a stamp's events on a relation aggregate, which `stored: true` keeps by triggers", () => {
+  const { items } = memberRefs<{ items: { id: number }[] }>();
+  expect(fieldOptionConflict({ computed: items.count(), stored: ['update'] })).toBe(
+    "cannot use 'stored' events: a relation aggregate is kept by its triggers on every write, with `stored: true`",
+  );
 });

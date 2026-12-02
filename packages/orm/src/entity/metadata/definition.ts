@@ -54,12 +54,18 @@ import {
   type ViewFind,
   type ViewMeta,
   type ViewOptions,
+  type StoredAggregateMeta,
   SOFT_DELETE_FILTER,
   PLAIN_VIEW_SECTIONS,
   VIEW_SECTIONS,
-  QuerySql,
 } from '../../type/index.js';
-import { aggregateField, defaultReadKeys, fieldKeys, isInlinedExpression } from '../../util/field.util.js';
+import {
+  aggregateField,
+  defaultReadKeys,
+  fieldKeys,
+  isInlinedExpression,
+  storedAggregateOf,
+} from '../../util/field.util.js';
 import {
   fieldOptionConflict,
   findVectorIndex,
@@ -76,7 +82,6 @@ import {
   isRecord,
   isPlainObject,
   whereWith,
-  aggregateOf,
 } from '../../util/index.js';
 import {
   contextKeys,
@@ -94,8 +99,10 @@ import {
 } from '../../util/policy.util.js';
 import { UqlUsageError } from '../../util/uqlError.js';
 import { type MemberRegistrations, ownRegistrations } from '../decorator/bag.js';
-import { fieldOf, queriedView } from './lookup.js';
-import { aggregateColumns, findColumns, type ViewSources } from './viewColumns.js';
+import type { ViewSources } from './columnShape.js';
+import { fieldOf, queriedView, readsBeyondRow } from './lookup.js';
+import { storedAggregate } from './storedAggregate.js';
+import { aggregateColumns, findColumns } from './viewColumns.js';
 
 // oxlint-disable-next-line typescript/no-explicit-any -- heterogeneous registry - stores EntityMeta for all entity types
 type Meta = Map<AbstractType<unknown>, EntityMeta<any>>;
@@ -116,16 +123,9 @@ const metas: Meta = globalMap('uql-orm/entity/metadata/v1');
 
 function addField<E>(meta: EntityMeta<E>, key: string, opts: FieldOptions): void {
   const { entity } = meta;
-  // The types refuse this too; an untyped caller still reaches here.
-  if (opts.stored && opts.computed instanceof RelationAggregate) {
-    throw new UqlUsageError(
-      `'${entity.name}.${key}' cannot be 'stored': a relation aggregate reads as a subquery, which no ` +
-        "engine keeps in a generated column. Drop 'stored' to have it read on each query.",
-    );
-  }
-  // A stored computed column is a real column and still needs a type; only an inlined one is exempt,
-  // its expression being spliced in rather than declared.
-  if (!opts.type && !opts.references && !isInlinedExpression(opts)) {
+  // A stored computed column is a real column and still needs a type; only an inlined one is exempt, its
+  // expression being spliced in rather than declared, and a stored aggregate, whose relation settles its type.
+  if (!opts.type && !opts.references && !isInlinedExpression(opts) && !storedAggregateOf(opts)) {
     throw new UqlUsageError(
       `'${entity.name}.${key}' needs a 'type'. Declare it - 'f.string()' - or point the field ` +
         "at another entity with 'f.references()', which resolves the column type from its primary key.",
@@ -310,26 +310,6 @@ function buriedSide<E>(meta: EntityMeta<E>, where: unknown, buried = false): Row
     }
   }
   return undefined;
-}
-
-/**
- * Whether `where` reads past the row at any depth: a relation of `meta` by its key or an aggregate, or SQL, which names
- * no row.
- */
-function readsBeyondRow<E>(meta: EntityMeta<E>, where: unknown): boolean {
-  if (where instanceof QuerySql) {
-    return true;
-  }
-  if (Array.isArray(where)) {
-    return where.some((item) => readsBeyondRow(meta, item));
-  }
-  return (
-    isPlainObject(where) &&
-    Object.entries(where).some(
-      ([key, value]) =>
-        key in meta.relations || aggregateOf(meta.fields[key]) !== undefined || readsBeyondRow(meta, value),
-    )
-  );
 }
 
 /** Registers a policy, refusing one stating no single effect, a name taken and a statement no policy holds. */
@@ -1003,6 +983,7 @@ export function getMeta<E>(entity: AbstractType<E>): EntityMeta<E> {
   // Stamped once finalizing succeeds, so a read after a failure reports the same mistake again. Finalizing
   // reads other entities without resolving them, so no entity is ever read half resolved.
   fillRelations(meta);
+  settleStoredAggregates(meta);
   meta.readKeys = defaultReadKeys(meta);
   // A column `references` names is a foreign key with or without a relation over it, and one cannot point
   // at a composite key: refused on first read, as a relation that cannot join is, not at the schema build.
@@ -1020,6 +1001,25 @@ function registeredMeta<E>(entity: AbstractType<E>): EntityMeta<E> {
   }
   settleRelations(meta);
   return meta;
+}
+
+/**
+ * Each stored aggregate's column, typed by what it answers now that its relation resolves, as a view's columns are,
+ * and how its triggers keep it, read once for every engine and schema build.
+ */
+function settleStoredAggregates<E>(meta: EntityMeta<E>): void {
+  const store = fieldStore(meta);
+  const kept: StoredAggregateMeta[] = [];
+  for (const [key, field] of definedEntries(meta.fields)) {
+    const stored = storedAggregate(meta, key, VIEW_SOURCES);
+    if (stored) {
+      store[key] = { ...field, ...stored.column };
+      kept.push(stored.kept);
+    }
+  }
+  if (kept.length) {
+    meta.storedAggregates = kept;
+  }
 }
 
 function fillRelations<E>(meta: EntityMeta<E>): void {

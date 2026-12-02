@@ -17,6 +17,7 @@ import {
   type IndexSchema,
   type NamingStrategy,
   QuerySql,
+  type SchemaChanges,
   type SchemaDiff,
   type SchemaGenerator,
   type AbstractType,
@@ -170,6 +171,14 @@ export class MongoSchemaGenerator extends MongoDialect implements SchemaGenerato
       );
     }
     return filter;
+  }
+
+  /** A collection has no triggers to order behind the others, so its changes run as they come. */
+  generateChanges(entities: readonly AbstractType<object>[], { created, altered }: SchemaChanges): string[] {
+    return [
+      ...(created.length ? this.generateCreateSchema(entities, { only: created }) : []),
+      ...altered.flatMap((diff) => this.generateAlterTable(diff)),
+    ];
   }
 
   /**

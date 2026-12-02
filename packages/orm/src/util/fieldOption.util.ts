@@ -4,6 +4,7 @@ import {
   type FieldOptions,
   type NumericColumnType,
   QuerySql,
+  RelationAggregate,
   type StringColumnType,
   type TsTypeOf,
 } from '../type/index.js';
@@ -126,6 +127,9 @@ export function fieldOptionConflict(opts: FieldOptions): string | undefined {
   // query on SQL Server, and which knows no field to name.
   if (opts.columnType instanceof QuerySql && constantSql(opts.columnType) === undefined) {
     return "cannot use 'columnType': a `sql` one names a constant type, so it can bind no value and read no column";
+  }
+  if (opts.computed instanceof RelationAggregate && Array.isArray(opts.stored)) {
+    return "cannot use 'stored' events: a relation aggregate is kept by its triggers on every write, with `stored: true`";
   }
   const stray = enumStray(opts);
   if (stray) {

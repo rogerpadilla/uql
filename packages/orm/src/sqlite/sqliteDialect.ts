@@ -80,6 +80,7 @@ export const SQLITE_FEATURES: SqlDialectFeatures = {
     scope: 'schema',
     before: true,
     deferrable: false,
+    transitionTables: false,
   },
   namedLocks: 'journal',
   rowSecurity: false,

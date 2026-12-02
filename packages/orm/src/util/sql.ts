@@ -10,21 +10,23 @@ import {
   REF_KEY,
   renderSql,
   SQL_TEXT,
+  type AggregateFilter,
   type AggregatePage,
   type ComputedRefs,
   type QuerySqlRenderOptions,
   type RefMap,
   RelationAggregate,
-  type RelationAggregateOp,
+  type QueryAggregateOp,
   type RelationAggregateSpec,
   type SqlArg,
+  StorableAggregate,
   type SqlStatement,
   type SqlValueName,
   type TriggerRowName,
   TriggerWriteSql,
   type AbstractType,
 } from '../type/index.js';
-import { aggregateOf, isInlinedExpression } from './field.util.js';
+import { subqueryAggregateOf, isInlinedExpression } from './field.util.js';
 import { entityName, hasKeys, isClass } from './object.util.js';
 import { UqlUsageError } from './uqlError.js';
 
@@ -268,44 +270,38 @@ function readsPaths<T extends ColumnRef | JsonPathRef>(ref: T): T {
 
 /**
  * One member as a definition reads it: a {@link ColumnRef} where it names a field, and the same object
- * answering `count`, `sum`, `min`, `max` and `avg` where it names a to-many. One runtime object, since
- * a member decorator sees no class and so cannot know which the key is; the types keep them apart.
+ * answering `exists`, `count`, `sum`, `min`, `max` and `avg` where it names a to-many. One runtime object,
+ * since a member decorator sees no class and so cannot know which the key is; the types keep them apart.
  */
 function memberRef(relation: string): ColumnRef {
-  const over = (op: Exclude<RelationAggregateOp, '$count'>) => (pick: PickedRef, q?: AggregatePage<object>) =>
-    relationAggregate({ relation, op, field: pick(memberRefs<object>())[REF_KEY], ...rowsOf(q) });
+  const over = (
+    op: Exclude<QueryAggregateOp, '$count'>,
+    pick: PickedRef,
+    q?: AggregatePage<object>,
+  ): RelationAggregateSpec => ({ relation, op, field: pick(memberRefs<object>())[REF_KEY], ...rowsOf(q) });
   return Object.assign(columnRef(undefined, relation), {
-    count: (q?: AggregatePage<object>) => relationAggregate({ relation, op: '$count', ...rowsOf(q) }),
-    sum: over('$sum'),
-    min: over('$min'),
-    max: over('$max'),
-    avg: over('$avg'),
+    exists: (q?: AggregateFilter<object>) => new RelationAggregate({ relation, op: '$exists', ...whereOf(q) }),
+    count: (q?: AggregatePage<object>) => new StorableAggregate({ relation, op: '$count', ...rowsOf(q) }),
+    sum: (pick: PickedRef, q?: AggregatePage<object>) => new StorableAggregate(over('$sum', pick, q)),
+    min: (pick: PickedRef, q?: AggregatePage<object>) => new RelationAggregate(over('$min', pick, q)),
+    max: (pick: PickedRef, q?: AggregatePage<object>) => new RelationAggregate(over('$max', pick, q)),
+    avg: (pick: PickedRef, q?: AggregatePage<object>) => new RelationAggregate(over('$avg', pick, q)),
   });
 }
 
 /** The rows an aggregate's declared query reads: its `$where`, and the page the rest of it caps them to. */
 function rowsOf(q: AggregatePage<object> | undefined): Pick<RelationAggregateSpec, 'where' | 'page'> {
   const { $where, ...page } = q ?? {};
-  return { ...($where && { where: $where }), ...(hasKeys(page) && { page }) };
+  return { ...whereOf({ $where }), ...(hasKeys(page) && { page }) };
+}
+
+/** The related rows an aggregate's `$where` narrows it to, where it declares one. */
+function whereOf(q: AggregateFilter<object> | undefined): Pick<RelationAggregateSpec, 'where'> {
+  return q?.$where ? { where: q.$where } : {};
 }
 
 /** A to-many aggregate's column, named by reading it off the target's refs: `(item) => item.amount`. */
 type PickedRef = (refs: RefMap<object>) => ColumnRef;
-
-/**
- * A relation aggregate as SQL: the dialect writes the same correlated subquery a `$count` reads,
- * correlated to whichever alias the clause naming the field is rendering under.
- */
-function relationAggregate(spec: RelationAggregateSpec): RelationAggregate {
-  return new RelationAggregate(spec, (opts) => {
-    if (!opts.entity) {
-      throw new UqlUsageError(
-        `'${spec.relation}' was read off a definition's refs, so it renders only inside its entity's SQL`,
-      );
-    }
-    opts.dialect.appendRelationAggregate(opts.ctx, opts.entity, spec, opts.prefix);
-  });
-}
 
 /**
  * The fields of `entity` as the row a trigger body reads them off, qualified by the side it names:
@@ -377,7 +373,7 @@ function renderColumn<E>(meta: EntityMeta<E>, key: string, opts: QuerySqlRenderO
   const field = meta.fields[key];
   if (field && isInlinedExpression(field)) {
     // A relation aggregate is a subquery correlated to a table in scope, and a trigger's row is not one.
-    if (qualifier?.row && aggregateOf(field)) {
+    if (qualifier?.row && subqueryAggregateOf(field)) {
       throw new UqlUsageError(
         `'${entityName(meta)}.${key}' reads a relation, which a trigger's row cannot: it fires on one row, ` +
           'with no table in scope to correlate a subquery to. Name the columns it is derived from instead.',

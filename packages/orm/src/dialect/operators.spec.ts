@@ -3,7 +3,15 @@ import { getMeta } from '../entity/index.js';
 import { Reading, Tax, User } from '../test/index.js';
 import type { QueryWhere } from '../type/index.js';
 import { memberRefs, refs, sql } from '../util/sql.js';
-import { fieldsRead, likePattern, likeLiteral, likeRegex, namesRows, sizeComparisons } from './operators.js';
+import {
+  fieldsRead,
+  groupClauses,
+  likePattern,
+  likeLiteral,
+  likeRegex,
+  namesRows,
+  sizeComparisons,
+} from './operators.js';
 
 class Row {
   id?: number;
@@ -100,4 +108,10 @@ it('should name the fields a $where reads, or none where it reads what it does n
   expect(read({ $exists: sql`SELECT 1` })).toBeUndefined();
   expect(fieldsRead(getMeta(Tax), { category: { name: 'a' } })).toBeUndefined();
   expect(fieldsRead(getMeta(User), {})).toEqual(new Set());
+});
+
+it('should read a group naming no clauses as none, and refuse one that is no list', () => {
+  expect(groupClauses('$and', undefined)).toEqual([]);
+  // @ts-expect-error a group holds a list of clauses
+  expect(() => groupClauses('$or', { id: 1 })).toThrow('$or expects an array, got object');
 });

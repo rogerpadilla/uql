@@ -38,6 +38,14 @@ export class Author {
   @OneToMany(() => Post, { mappedBy: (post) => post.authorId }) posts?: Post[];
   @Computed((author) => author.posts.count()) readonly postCount?: number;
   @Computed((author) => author.posts.max((post) => post.views)) readonly topViews?: number | null;
+  @Computed((author) => author.posts.exists({ $where: { status: 'published' } })) readonly published?: boolean;
+  // @ts-expect-error whether a row is there holds no page to read
+  @Computed((author) => author.posts.exists({ $limit: 1 })) readonly paged?: boolean;
+  @Computed((author) => author.posts.count().stored()) readonly storedCount?: number;
+  // @ts-expect-error an existence needs no storing: it stops at the first row
+  @Computed((author) => author.posts.exists().stored()) readonly storedExists?: boolean;
+  // @ts-expect-error a maximum cannot be kept by what a write changes: the row holding it may go
+  @Computed((author) => author.posts.max((post) => post.views).stored()) readonly storedMax?: number | null;
 }
 
 @Entity()

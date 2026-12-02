@@ -8,11 +8,11 @@ import { MsSqlDialect } from '../mssql/mssqlDialect.js';
 import { MySqlDialect } from '../mysql/mysqlDialect.js';
 import { PostgresDialect } from '../postgres/postgresDialect.js';
 import { SqliteDialect } from '../sqlite/sqliteDialect.js';
-import { filledKey, fixedKey, idKey } from '../type/index.js';
+import { filledKey, fixedKey } from '../type/index.js';
 import type { EntityTriggerMeta, Json } from '../type/index.js';
 import { currentTimestamp, sql, refs } from '../util/sql.js';
 import { deleteFrom, insertInto, refuse, type TriggerUpsert, updateTable, upsertInto } from '../util/triggerWrite.js';
-import { dropTrigger, namesAny, renderTrigger, stampTriggers } from './triggerSql.js';
+import { dropTrigger, namesAny, renderTrigger } from './triggerSql.js';
 
 @Entity()
 class Post {
@@ -482,92 +482,6 @@ describe('the where guard', () => {
     };
     const statement = renderTrigger(new PostgresDialect(), getMeta(Scoped), trigger, 0).statements.join('\n');
     expect(statement).toContain(`WHEN (NEW."status" = 'x')\n`);
-  });
-});
-
-describe('a stamp, which uql writes the body of', () => {
-  @Entity({ name: 'Note' })
-  class Note {
-    @Field(f.number().autoIncrement()) id?: number;
-    @Computed((row) =>
-      f
-        .number()
-        .nullable()
-        .as(sql`1`)
-        .stored(['update']),
-    )
-    touched?: number | null;
-  }
-
-  const stampSql = (dialect: AbstractSqlDialect, meta = getMeta(Note)) =>
-    stampTriggers(dialect, meta)
-      .flatMap((trigger, i) => renderTrigger(dialect, meta, trigger, i).statements)
-      .join('\n');
-
-  afterAll(() => removeEntity(Note));
-
-  it('should assign the incoming row where the engine lets a body write it', () => {
-    expect(stampSql(new PostgresDialect())).toContain('NEW."touched" := 1;');
-  });
-
-  it('should spell the assignment as the MySQL family does', () => {
-    expect(stampSql(new MySqlDialect())).toContain('SET NEW.`touched` = 1;');
-  });
-
-  // SQLite forbids writing `NEW`, so the row is restated after the write instead.
-  it('should restate the row where a body may not assign to it', () => {
-    const statement = stampSql(new SqliteDialect());
-    expect(statement).toContain('AFTER UPDATE ON `Note`');
-    expect(statement).toContain(
-      'UPDATE `Note` SET `touched` = 1 WHERE `Note`.`id` = NEW.`id` AND `Note`.`touched` IS NOT 1;',
-    );
-  });
-
-  // On a set-based engine the rows arrive as tables, which the `UPDATE` names as any write in the body does.
-  it('should name the set in a FROM where the engine hands it a table', () => {
-    expect(stampSql(new MsSqlDialect())).toContain(
-      'UPDATE "Note" SET "touched" = 1 FROM inserted JOIN deleted ON inserted."id" = deleted."id"' +
-        ' WHERE "Note"."id" = inserted."id" AND EXISTS (SELECT "Note"."touched" EXCEPT SELECT 1);',
-    );
-  });
-
-  // A restated row is addressed by its whole key, or a composite one would restamp every row sharing a column.
-  it('should address a restated row by every column of a composite key', () => {
-    @Entity({ name: 'Pair' })
-    class Pair {
-      [idKey]?: 'left';
-      @Field(f.text().id()) left?: string;
-      @Field(f.text().id()) right?: string;
-      @Computed((row) =>
-        f
-          .number()
-          .nullable()
-          .as(sql`1`)
-          .stored(['update']),
-      )
-      touched?: number | null;
-    }
-    const statement = stampSql(new SqliteDialect(), getMeta(Pair));
-    expect(statement).toContain('WHERE `Pair`.`left` = NEW.`left` AND `Pair`.`right` = NEW.`right` AND');
-    removeEntity(Pair);
-  });
-
-  it('should install one trigger per event, so neither replaces the other', () => {
-    @Entity({ name: 'Both' })
-    class Both {
-      @Field(f.number().autoIncrement()) id?: number;
-      @Computed((row) =>
-        f
-          .number()
-          .nullable()
-          .as(sql`1`)
-          .stored(['insert', 'update']),
-      )
-      touched?: number | null;
-    }
-    const names = stampTriggers(new PostgresDialect(), getMeta(Both)).map((it) => it.name);
-    expect(names).toEqual(['touched_insert', 'touched_update']);
-    removeEntity(Both);
   });
 });
 

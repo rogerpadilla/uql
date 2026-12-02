@@ -58,7 +58,6 @@ import {
   type QueryWhereOptions,
   RAW_ALIAS,
   type RelationKey,
-  type RelationAggregateOp,
   type RelationAggregateProjection,
   type RelationAggregateSpec,
   type RelationMeta,
@@ -74,7 +73,9 @@ import {
 } from '../type/index.js';
 import { utcTimestamp } from '../util/date.js';
 import {
+  AGGREGATE_OPS,
   aggregatedColumn,
+  aggregateOwnAnswer,
   ancestorPaths,
   fieldKeys,
   isDatabaseWritten,
@@ -135,7 +136,7 @@ import {
   parseSortDirection,
   populatesRelations,
   type SortDirection,
-  aggregateOf,
+  subqueryAggregateOf,
   sql,
   columnRef,
   refOwner,
@@ -428,15 +429,8 @@ const AGGREGATE_FN: Readonly<Record<QueryAggregateOp, string>> = {
   $max: 'MAX',
 };
 
-/**
- * What a relation subquery selects: `exists` for a relation operator that only asks whether a row is
- * there, `value` for the column a capped aggregate carries out to the page wrapping it, and otherwise
- * the aggregate itself.
- */
-type RelationSubqueryProjection = { readonly op: 'exists'; readonly field?: never } | RelationAggregateProjection;
-
 /** One relation subquery as its caller states it: what to select, and which of the rows to read. */
-type RelationSubqueryRead = RelationSubqueryProjection & Pick<AggregateCall, 'where'>;
+type RelationSubqueryRead = RelationAggregateProjection & Pick<AggregateCall, 'where'>;
 
 /** ` FROM <rows> WHERE <narrowing>`: what a set-based trigger's body reads, as {@link TriggerRows} states it. */
 export function fromRows(rows: TriggerRows): string {
@@ -2018,7 +2012,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
   /**
    * One `ORDER BY` term. A placement the engine has no `NULLS FIRST/LAST` for becomes a term of its
    * own in front of it, which is why one is only ever emitted where the caller asked for it: no index
-   * serves an expression. SQL Server needs a `CASE`, having no orderable boolean.
+   * serves an expression.
    */
   protected orderByTerm(expr: string, { desc, nulls }: SortOrder): string {
     const direction = desc ? ' DESC' : '';
@@ -2029,11 +2023,12 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     if (this.features.nullsOrdering === 'clause') {
       return `${expr}${direction} NULLS ${first ? 'FIRST' : 'LAST'}`;
     }
-    const lead =
-      this.features.nullsOrdering === 'case'
-        ? `CASE WHEN ${expr} IS NULL THEN ${first ? 0 : 1} ELSE ${first ? 1 : 0} END`
-        : `${expr} IS ${first ? 'NOT NULL' : 'NULL'}`;
-    return `${lead}, ${expr}${direction}`;
+    return `${this.predicateValue(`${expr} IS ${first ? 'NOT NULL' : 'NULL'}`)}, ${expr}${direction}`;
+  }
+
+  /** A predicate read as a value, to select or order by: the predicate itself, where booleans are values. */
+  protected predicateValue(predicate: string): string {
+    return predicate;
   }
 
   /** Every operator of one `HAVING` condition, `AND`-joined. */
@@ -2711,14 +2706,16 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     field: FieldMeta | undefined,
     undecoded?: boolean,
   ): HydrateKind | undefined {
-    const spec = aggregateOf(field);
+    const spec = subqueryAggregateOf(field);
     if (!spec) {
       const kind = this.hydrateKind(field);
       return kind && !undecoded && this.decodedAtWire(kind, field) ? undefined : kind;
     }
     const target = getMeta(relationOf(meta, spec.relation).entity());
     const key = aggregatedColumn(spec.op, spec.field);
-    return key === undefined ? 'number' : this.fieldKind(target, target.fields[key], true);
+    return key === undefined
+      ? this.hydrateKind(aggregateOwnAnswer(spec.op))
+      : this.fieldKind(target, target.fields[key], true);
   }
 
   /**
@@ -3033,6 +3030,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
    * the target's `$where` is merged with its active filters, making a trashed or out-of-scope row
    * invisible here just as it is to a joined `$populate`. The caller's filter bypass is deliberately
    * not propagated (`withDeleted()` does not reach into relations), matching `selectRelationJoins`.
+   * An existence is the predicate, `EXISTS` over the rows.
    */
   private appendRelationSubquery<E>(
     ctx: QueryContext,
@@ -3047,10 +3045,13 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     const parent = opts.prefix ?? this.resolveTableAlias(meta);
     // Resolved before any SQL is emitted: it also decides whether the junction form reaches the target.
     const targetWhere = this.scopedWhere(relatedMeta, read.where ?? {});
+    if (read.op === '$exists') {
+      ctx.append('EXISTS ');
+    }
 
     // A tally or an existence reads the junction's own rows; a column of the target reads each target once.
     if (rel.through && !read.field) {
-      ctx.append(`(SELECT ${read.op === 'exists' ? '1' : 'COUNT(*)'} FROM `);
+      ctx.append(`(SELECT ${read.op === '$exists' ? '1' : 'COUNT(*)'} FROM `);
       const junction = this.junctionRows(ctx, meta, rel, rel.through(), parent);
       ctx.append(junction.from);
       if (hasKeys(targetWhere)) {
@@ -3081,18 +3082,18 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
   }
 
   /**
-   * What a relation subquery selects: the literals a relation operator reads, or an aggregate over one
-   * of the target's columns or its distance to a vector. `count` and `sum` answer `0` on a parent with no
-   * rows, which is what makes them the two a trigger could keep; the rest answer `NULL`, and the field's
-   * type says so.
+   * What a relation subquery selects: the literal an existence reads, or an aggregate over one of the
+   * target's columns or its distance to a vector. `count` and `sum` answer `0` on a parent with no rows,
+   * which is what makes them the two a trigger could keep; the rest answer `NULL`, and the field's type
+   * says so.
    */
   private aggregateProjection<E>(
     ctx: QueryContext,
-    projection: RelationSubqueryProjection,
+    projection: RelationAggregateProjection,
     alias: string,
     relatedMeta: EntityMeta<E>,
   ): string {
-    if (projection.op === 'exists') {
+    if (projection.op === '$exists') {
       return '1';
     }
     const { op, field, search } = projection;
@@ -3109,7 +3110,8 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
 
   /**
    * A relation aggregate as the correlated subquery a `computed` field reads, the same one `$count`
-   * emits: `(user) => user.resources.count()` renders here, wherever the field is named.
+   * emits: `(user) => user.resources.count()` renders here, wherever the field is named. An existence is
+   * the predicate a relation filter writes, read as a value.
    */
   appendRelationAggregate<E>(
     ctx: QueryContext,
@@ -3120,6 +3122,16 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     const meta = getMeta(entity);
     const rel = relationOf(meta, aggregate.relation);
     const parent = prefix || this.resolveTableAlias(meta);
+    if (aggregate.op === '$exists') {
+      ctx.append(
+        this.predicateValue(
+          this.buildFragment(ctx, (existsCtx) =>
+            this.appendRelationSubquery(existsCtx, meta, aggregate.relation, rel, { prefix: parent }, aggregate),
+          ),
+        ),
+      );
+      return;
+    }
     if (!aggregate.page || (aggregate.page.$limit === undefined && aggregate.page.$skip === undefined)) {
       this.appendRelationSubquery(ctx, meta, aggregate.relation, rel, { prefix: parent }, aggregate);
       return;
@@ -3161,10 +3173,11 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     this.read(ctx, entity, query, { alias }, joins);
   }
 
-  /** A relation aggregate over an operand, reading `0` on a parent with no rows where its type says so. */
-  private aggregateCall(op: RelationAggregateOp, operand: string): string {
+  /** A relation aggregate over an operand: a total reads what {@link AGGREGATE_OPS} says over no rows, where `SUM` reads `NULL`. */
+  private aggregateCall(op: QueryAggregateOp, operand: string): string {
     const call = this.aggregateFn(op, op === '$count' ? '*' : operand);
-    return op === '$sum' ? `COALESCE(${call}, 0)` : call;
+    const { answers, overNoRows } = AGGREGATE_OPS[op];
+    return answers === 'total' ? `COALESCE(${call}, ${overNoRows})` : call;
   }
 
   /** One aggregate function call, the one spelling every statement that aggregates writes. */
@@ -3405,8 +3418,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     rel: RelationMeta,
     opts: QueryComparisonOptions,
   ): void {
-    ctx.append('EXISTS ');
-    this.appendRelationSubquery(ctx, getMeta(entity), relKey, rel, opts, { op: 'exists', where: val });
+    this.appendRelationSubquery(ctx, getMeta(entity), relKey, rel, opts, { op: '$exists', where: val });
   }
 
   /** Filter by relation size: the same subquery, counting instead of testing for existence. */

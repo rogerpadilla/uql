@@ -251,19 +251,16 @@ export class Migrator {
     const { created, altered } = await this.pendingChanges({ renames: true });
     await this.assertFillable(altered);
     await this.noteChanges(generator, created, altered);
-    const up = [
-      ...this.createSchema(generator, created),
-      ...altered.flatMap((diff) => generator.generateAlterTable(diff)),
-    ];
+    const up = generator.generateChanges(this.tables, { created, altered });
 
     if (up.length === 0) {
       this.logger.logInfo('No schema changes detected.');
       return '';
     }
 
-    // Diff by diff in reverse, each rolled back in the order its generator wrote it.
+    // Diff by diff in reverse, every table before any trigger or policy it restores, as `up` orders them.
     const down = [
-      ...altered.toReversed().flatMap((diff) => generator.generateAlterTable(rollbackDiff(diff))),
+      ...generator.generateChanges(this.tables, { created: [], altered: altered.toReversed().map(rollbackDiff) }),
       ...generator.generateDropSchema(this.createdEntities(created), { ifExists: true }),
     ];
     const { emit } = this.target.source;
@@ -552,15 +549,7 @@ export class Migrator {
     const { created, altered } = await this.pendingChanges();
     const filtered = altered.map((diff) => this.filterDiff(diff, options));
     await this.assertFillable(filtered);
-    return [
-      ...this.createSchema(generator, created),
-      ...filtered.flatMap((diff) => generator.generateAlterTable(diff)),
-    ];
-  }
-
-  /** The new tables, created together so a foreign key between them, cyclic included, resolves. Empty in, empty out. */
-  private createSchema(generator: SchemaGenerator, tableNames: readonly string[]): string[] {
-    return tableNames.length ? generator.generateCreateSchema(this.tables, { only: tableNames }) : [];
+    return generator.generateChanges(this.tables, { created, altered: filtered });
   }
 
   /**

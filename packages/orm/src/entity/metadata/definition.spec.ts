@@ -359,6 +359,7 @@ it('should register the Item metadata', () => {
         // The aggregate is what types the field, so it declares none of its own.
         computed: expect.any(RelationAggregate),
       },
+      tagged: { name: 'tagged', computed: expect.any(RelationAggregate) },
     },
     relations: {
       company: {

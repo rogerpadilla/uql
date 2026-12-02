@@ -42,7 +42,11 @@ export const Author = defineEntity({
   fields: { id: f.number().autoIncrement(), name: f.string() },
 }).relations(
   (rel) => ({ books: () => rel.oneToMany(Book, { mappedBy: (book) => book.author }) }),
-  (author) => ({ bookCount: () => author.books.count(), topStock: () => author.books.max((book) => book.stock) }),
+  (author) => ({
+    bookCount: () => author.books.count(),
+    topStock: () => author.books.max((book) => book.stock),
+    inStock: () => author.books.exists({ $where: { stock: { $gt: 0 } } }),
+  }),
 );
 export interface Author extends InstanceType<typeof Author> {}
 
@@ -63,6 +67,7 @@ export function row(book: Book, author: Author) {
   expectTypeOf<InstanceType<typeof Author>>().toMatchTypeOf<Author>();
   expectTypeOf(author.bookCount).toEqualTypeOf<number>();
   expectTypeOf(author.topStock).toEqualTypeOf<number | null>();
+  expectTypeOf(author.inStock).toEqualTypeOf<boolean>();
   expectTypeOf(book[idKey]).toEqualTypeOf<'id' | undefined>();
   expectTypeOf(book[versionKey]).toEqualTypeOf<'version' | undefined>();
   expectTypeOf(book[filledKey]).toEqualTypeOf<'id' | 'stock' | 'status' | undefined>();

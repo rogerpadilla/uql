@@ -10,7 +10,7 @@ import type {
 import { DATE_PRECISION } from '../util/date.js';
 import { declaredIndexes } from '../util/ddlExpression.util.js';
 import { isSelectList, isVectorSearch, normalizeScalarFieldSelection } from '../util/dialect.util.js';
-import { aggregateOf, declaresNotNull, fieldFamily, isFieldKey } from '../util/field.util.js';
+import { subqueryAggregateOf, declaresNotNull, fieldFamily, isFieldKey } from '../util/field.util.js';
 import { entityName, getKeys } from '../util/object.util.js';
 import { keySet, parseSortDirection, sortOf, whereAnd, whereAnyOf, whereWith } from '../util/query.util.js';
 import { fnv1a } from '../util/string.util.js';
@@ -144,7 +144,7 @@ function pageOrder<E>(meta: EntityMeta<E>, q: QueryKeyset<E>, nullsSortLowest: b
           : 'a cursor compares fields, and this is none',
       );
     }
-    if (aggregateOf(field)) {
+    if (subqueryAggregateOf(field)) {
       throw refuse('an aggregate is computed per row, not stored on it');
     }
     const value: unknown = sort[key];

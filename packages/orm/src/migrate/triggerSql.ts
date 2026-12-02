@@ -4,28 +4,22 @@ import type { TriggerSchema } from '../schema/types.js';
 import {
   type EntityMeta,
   type EntityTriggerMeta,
-  type FieldKey,
-  type FieldMeta,
   type RowSide,
   type PolicyWhere,
   type TriggerMetaWhere,
   QuerySql,
   type QueryWhere,
-  type RefMap,
-  type StampEvent,
   type TriggerEvent,
+  type TriggerFeatures,
   type TriggerMetaBody,
   type TriggerRowName,
   type TriggerRows,
   TriggerWriteSql,
 } from '../type/index.js';
-import { stampEvents } from '../util/field.util.js';
-import { definedEntries } from '../util/object.util.js';
 import { isRowSide } from '../util/policy.util.js';
-import { sql, refs, rowRefs } from '../util/sql.js';
+import { rowRefs } from '../util/sql.js';
 import { ownedName, splitQualifiedName } from '../util/sql.util.js';
 import { escapeRegExp } from '../util/string.util.js';
-import { written } from '../util/triggerWrite.js';
 import { UqlUsageError } from '../util/uqlError.js';
 
 /**
@@ -36,15 +30,24 @@ import { UqlUsageError } from '../util/uqlError.js';
 export function renderTrigger<E>(
   dialect: AbstractSqlDialect,
   meta: EntityMeta<E>,
-  trigger: EntityTriggerMeta<E>,
+  trigger: GeneratedTrigger<E>,
   position: number,
 ): TriggerSchema {
   const table = dialect.resolveTableAlias(meta);
   const label = trigger.name ?? `${trigger.on}_${position}`;
   const draft = triggerStatements(dialect, meta, trigger, label);
   const name = ownedName(table, label, draft.join('\n'));
-  return { name, statements: triggerStatements(dialect, meta, trigger, name) };
+  return {
+    name,
+    statements: [...triggerStatements(dialect, meta, trigger, name), ...(trigger.fill ? [trigger.fill] : [])],
+  };
 }
+
+/**
+ * A trigger as the renderer takes it: an entity's own, or one uql generates, which may fire once per statement where
+ * the engine can (`TriggerFeatures.transitionTables`) and run `fill` once as it installs, for the rows already there.
+ */
+export type GeneratedTrigger<E> = EntityTriggerMeta<E> & { readonly perStatement?: true; readonly fill?: string };
 
 /**
  * What removes one trigger of `table`, a name qualified where its schema is: the trigger, in that schema and
@@ -80,7 +83,7 @@ function triggerId(dialect: AbstractSqlDialect, schema: string | undefined, name
 function triggerStatements<E>(
   dialect: AbstractSqlDialect,
   meta: EntityMeta<E>,
-  trigger: EntityTriggerMeta<E>,
+  trigger: GeneratedTrigger<E>,
   name: string,
 ): string[] {
   const features = dialect.features.triggers;
@@ -92,8 +95,8 @@ function triggerStatements<E>(
     );
   }
   const { fires } = features;
-  const perStatement = fires === 'eachStatement';
-  const names = rowNames(dialect);
+  const perStatement = firesPerStatement(dialect, trigger.perStatement);
+  const names = rowNames(perStatement);
   const rows = [rowRefs(meta.entity, names.$new), rowRefs(meta.entity, names.$old)] as const;
   const filter = triggerFilter(dialect, meta, trigger, rows, names);
   const body = triggerBody(dialect, meta, trigger, before)(...rows);
@@ -109,17 +112,17 @@ function triggerStatements<E>(
   });
 
   // A per-row engine keeps to the selected rows by a guard; a per-statement one narrowed what the body reads.
-  const guarded = filter && fires === 'eachRowIf' ? `IF ${filter} THEN\n${sql}\nEND IF;` : sql;
+  const guarded = filter && !perStatement && fires === 'eachRowIf' ? `IF ${filter} THEN\n${sql}\nEND IF;` : sql;
   const opened = features.preamble ? `${features.preamble}\n${guarded}` : guarded;
 
   const id = triggerId(dialect, dialect.resolveSchema(meta), name);
   const table = dialect.escapedTableName(meta);
-  const byWhen = fires === 'eachRowWhen';
+  const byWhen = !perStatement && fires === 'eachRowWhen';
   const of =
     byWhen && operation === 'UPDATE' && trigger.of?.length
       ? ` OF ${trigger.of.map((key) => dialect.escapedColumnName(meta, key)).join(', ')}`
       : '';
-  const each = perStatement ? '' : '\nFOR EACH ROW';
+  const each = perStatement ? statementRows(fires, operation) : '\nFOR EACH ROW';
   const whenClause = filter && byWhen ? `\nWHEN (${filter})` : '';
   const event = `${timing} ${operation}${of}`;
   // Deferred, it is a constraint trigger, which is what Postgres lets wait for the commit.
@@ -207,12 +210,34 @@ function plpgsqlFunction(id: string, block: string): string {
   return `CREATE OR REPLACE FUNCTION ${id}() RETURNS trigger AS ${quote}\n${block} ${quote} LANGUAGE plpgsql`;
 }
 
-/** What the engine calls the rows it hands a trigger: records on a row-based engine, tables on a set-based one. */
-export function rowNames(dialect: AbstractSqlDialect): RowNames {
-  return dialect.features.triggers.fires === 'eachStatement'
-    ? { $new: 'inserted', $old: 'deleted' }
-    : { $new: 'NEW', $old: 'OLD' };
+/**
+ * Whether a trigger fires once per statement: always where the engine fires so, and a generated one asking to
+ * where the engine also can, over transition tables.
+ */
+export function firesPerStatement(dialect: AbstractSqlDialect, asked = false): boolean {
+  const { fires, transitionTables } = dialect.features.triggers;
+  return fires === 'eachStatement' || (asked && transitionTables);
 }
+
+/**
+ * What the engine calls the rows it hands a trigger: records on a row-based engine, tables on a set-based one,
+ * which transition tables are named after so one body reads both.
+ */
+export function rowNames(perStatement: boolean): RowNames {
+  return perStatement ? { $new: 'inserted', $old: 'deleted' } : { $new: 'NEW', $old: 'OLD' };
+}
+
+/** How a trigger firing once per statement says so: nothing where the engine fires no other way, else its tables. */
+function statementRows(fires: TriggerFeatures['fires'], operation: TriggerOperation): string {
+  return fires === 'eachStatement' ? '' : `\nREFERENCING ${TRANSITION_TABLES[operation]}\nFOR EACH STATEMENT`;
+}
+
+/** The transition tables each write hands a trigger firing once per statement, named as SQL Server names its own. */
+const TRANSITION_TABLES = {
+  INSERT: 'NEW TABLE AS inserted',
+  UPDATE: 'OLD TABLE AS deleted NEW TABLE AS inserted',
+  DELETE: 'OLD TABLE AS deleted',
+} as const satisfies Record<TriggerOperation, string>;
 
 /** Keyed as `where` names the rows, so a predicate reads its own row's name directly. */
 type RowNames = Readonly<Record<RowSide, TriggerRowName>>;
@@ -279,76 +304,6 @@ function sidedParts<E>(
     const leaf = { [key]: value } as QueryWhere<E>;
     return { $and: [onRow(leaf, '$old', true), onRow(leaf, '$new', true)] } as QueryWhere<E>;
   });
-}
-
-/**
- * The triggers a stamp needs: one per event it names, each assigning the field's expression to its
- * column. Generated rather than authored, so unlike an authored body it renders on every engine from
- * one declaration.
- */
-export function stampTriggers<E extends object>(
-  dialect: AbstractSqlDialect,
-  meta: EntityMeta<E>,
-): EntityTriggerMeta<E>[] {
-  const features = dialect.features.triggers;
-  // Restating the row has to wait for it to be there, so those engines stamp after the write.
-  const after = !features.assignsRow;
-  const fields: { readonly [K in FieldKey<E>]?: FieldMeta } = meta.fields;
-  return definedEntries(fields).flatMap(([key, field]) => {
-    const events = stampEvents(field);
-    const { computed } = field;
-    if (!events?.length || !computed) {
-      return [];
-    }
-    return events.map((event): EntityTriggerMeta<E> => ({
-      on: STAMP_EVENTS[after ? 'after' : 'before'][event],
-      // The event is part of the name: a stamp on both writes installs two triggers, and one identifier
-      // between them would have the second replace the first rather than sit beside it.
-      name: `${key}_${event}`,
-      run: (newRow) => stampBody(dialect, meta, key, computed, newRow),
-    }));
-  });
-}
-
-/** The trigger event a stamp fires on, by when the engine lets it write and what it stamps. */
-const STAMP_EVENTS = {
-  before: { insert: 'beforeInsert', update: 'beforeUpdate' },
-  after: { insert: 'afterInsert', update: 'afterUpdate' },
-} as const satisfies Record<'before' | 'after', Record<StampEvent, TriggerEvent>>;
-
-/**
- * The statement a stamp runs: an assignment to the incoming row where the engine allows one, else an
- * `UPDATE` of the written row after the write, by its whole key and only where the stamp still differs.
- * That `UPDATE` fires the table's triggers again; where a running trigger can fire again, `reentryGuard`
- * makes the nested run return.
- */
-function stampBody<E extends object>(
-  dialect: AbstractSqlDialect,
-  meta: EntityMeta<E>,
-  key: FieldKey<E>,
-  value: QuerySql,
-  newRow: RefMap<E>,
-): QuerySql {
-  const { entity } = meta;
-  const { triggers } = dialect.features;
-  // Its own row's columns read off the row being written: the incoming record, or the table the `UPDATE` restates.
-  const rowPrefix = triggers.assignsRow ? `${rowNames(dialect).$new}.` : `${dialect.escapedTableName(meta)}.`;
-  const stamped = dialect.compileDdl(value, entity, { escapedPrefix: rowPrefix });
-  const expression = sql(() => stamped);
-  if (triggers.assignsRow) {
-    const target = newRow[key];
-    return triggers.body === 'function' ? sql`${target} := ${expression};` : sql`SET ${target} = ${expression};`;
-  }
-  const table = refs(entity);
-  const keyed = meta.ids.map((id) => sql`${table[id]} = ${newRow[id]}`);
-  // Read through the write's own qualifier, as `keyed` is: `inserted` holds the same column name.
-  const differs = sql(({ ctx, escapedPrefix }) =>
-    ctx.append(dialect.neExpr(`${escapedPrefix}${dialect.escapedColumnName(meta, key)}`, stamped)),
-  );
-  const where = { $and: [...keyed, differs] };
-  const restated = written({ kind: 'update', entity, set: { [key]: expression }, where });
-  const { reentryGuard } = dialect.features.triggers;
-  return reentryGuard ? sql`${sql(() => reentryGuard)}\n${restated}` : restated;
 }
 
 /** A dollar quote the body does not contain, so no `$$` in it - a literal, a comment - ends the function early. */

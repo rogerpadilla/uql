@@ -52,6 +52,19 @@ import { UqlUsageError } from '../util/uqlError.js';
 import { MongoDialect } from './mongoDialect.js';
 import { vectorDistanceExpr } from './vectorDistance.js';
 
+@Entity()
+class MongoCart {
+  @Field(f.number().autoIncrement()) id?: number;
+  @OneToMany(() => MongoCartLine, { mappedBy: (line) => line.cartId }) lines?: MongoCartLine[];
+  @Computed((cart) => cart.lines.count().stored()) readonly lineCount?: number;
+}
+
+@Entity()
+class MongoCartLine {
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.references(() => MongoCart)) cartId?: number;
+}
+
 const cond = (n: number) => relTempField('cond', n);
 
 /** A relation condition's test: its lookup found a row. */
@@ -448,6 +461,19 @@ class MongoDialectSpec implements Spec {
     expect(this.dialect.select(Item, { id: false })).not.toHaveProperty('tagsCount');
   }
 
+  /** An existence reads one related row at most, and answers whether the lookup found it. */
+  shouldReadARelationExistenceAsALookup() {
+    const temp = relTempField('field', 'tagged');
+    const [lookup, added] = this.dialect.aggregationPipeline(Item, { $select: { tagged: true } });
+    expect(lookup).toMatchObject({ $lookup: { from: 'ItemTag', as: temp } });
+    expect(JSON.stringify(lookup)).toContain(`{"$limit":1},{"$count":"${AGGREGATE_VALUE_ALIAS}"}`);
+    expect(added).toEqual({
+      $addFields: {
+        tagged: { $gt: [{ $size: `$${temp}` }, 0] },
+      },
+    });
+  }
+
   /**
    * A value aggregate groups the related rows; a page reads them ordered first, since the order is what
    * picks which ones it reads. `null` where nothing matched, which is what the field's type says.
@@ -767,6 +793,13 @@ class MongoDialectSpec implements Spec {
     );
     expect(() => this.dialect.where(Item, { $or: [{ tagsCount: 2 }] })).toThrow(
       "filtering by relation aggregate 'tagsCount' is not supported here on MongoDB",
+    );
+  }
+
+  /** A stored aggregate is a column triggers keep, and MongoDB runs none, so it would read what nothing kept. */
+  shouldRefuseAStoredAggregate() {
+    expect(() => this.dialect.where(MongoCart, {})).toThrow(
+      "'MongoCart.lineCount' is stored, a column triggers keep, and MongoDB runs no trigger",
     );
   }
 

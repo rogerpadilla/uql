@@ -202,12 +202,16 @@ function checkPeerReach(): void {
 const BUDGETS: Record<string, number> = {
   // The root is decorators, the column builders, types and helpers: no querier or dialect is reachable from it.
   // `defineView` derives a view's columns off its query (`viewColumns.ts`), which only it reaches; `tenant()` refuses a non-ref key.
-  '.': 17_000,
-  './postgres': 55_500,
-  // The migrator fills a new materialized view after creating its table (`viewFills`).
-  './migrate': 75_900,
+  // A stored aggregate is typed and refused as its entity resolves (`storedAggregate.ts`, `filters.util.ts`).
+  '.': 18_000,
+  // It carries the root, a stored aggregate's metadata included.
+  './postgres': 58_000,
+  // The migrator fills a new materialized view after creating its table (`viewFills`), and generates the triggers
+  // keeping a stored aggregate (`generatedTriggers.ts`).
+  './migrate': 79_200,
   // The client reads rows back by the entity's metadata (`http/wireRow.ts`), which any entity it is handed has loaded.
-  './browser': 13_500,
+  // It resolves an entity's stored aggregates as the root does.
+  './browser': 15_700,
 };
 
 async function checkSizeBudgets(): Promise<void> {

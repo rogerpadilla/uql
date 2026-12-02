@@ -2,6 +2,12 @@
 
 Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix. The area is what the change touches: `http`, `client`, `entity`, `querier`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [0.120.2] - 2026-12-02
+
+- `exists()` on a to-many relation: a boolean field, an `EXISTS` on every engine.
+- `.stored()` on a relation's `count()` or `sum()`: a column triggers keep exact, filled by the migration adding it. Not on MongoDB.
+- Migrations install triggers and policies after every table change.
+
 ## [0.120.1] - 2026-12-01
 
 - **Fixed (entity):** an entity inherits again a relation declared two or more plain base classes up, lost since 0.118.0.

@@ -60,20 +60,27 @@ export async function dropTables(pool: SqlQuerierPool, ...tables: readonly strin
  */
 export function syncedPool(connect: () => SqlQuerierPool, entities: AbstractType<object>[]): () => SqlQuerierPool {
   let pool: SqlQuerierPool;
-  const dropAll = async () => {
-    for (const statement of new SqlSchemaGenerator(pool.dialect).generateDropSchema(entities, { ifExists: true })) {
-      await pool.run(sql.text(statement));
-    }
-    await dropTables(pool, 'uql_migrations');
-  };
   beforeAll(async () => {
     pool = connect();
-    await dropAll();
-    await new Migrator(pool, { entities }).sync();
+    await syncAfresh(pool, entities);
   }, provisioningTimeout);
   afterAll(async () => {
-    await dropAll();
+    await dropSynced(pool, entities);
     await pool.end();
   }, provisioningTimeout);
   return () => pool;
+}
+
+/** `entities`' tables synced from nothing, whatever an earlier run left: see {@link dropSynced}. */
+export async function syncAfresh(pool: SqlQuerierPool, entities: AbstractType<object>[]): Promise<void> {
+  await dropSynced(pool, entities);
+  await new Migrator(pool, { entities }).sync();
+}
+
+/** `entities`' tables dropped, with their trigger functions and the record of any migration run on them. */
+export async function dropSynced(pool: SqlQuerierPool, entities: AbstractType<object>[]): Promise<void> {
+  for (const statement of new SqlSchemaGenerator(pool.dialect).generateDropSchema(entities, { ifExists: true })) {
+    await pool.run(sql.text(statement));
+  }
+  await dropTables(pool, 'uql_migrations');
 }

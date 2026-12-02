@@ -1397,6 +1397,74 @@ export abstract class AbstractQuerierIt<
     expect(afterDelete?.unitCount).toBe(0);
   }
 
+  /**
+   * A relation's existence is a field too, read, filtered and ordered by, and blind to a soft-deleted
+   * row as the tally above is.
+   */
+  async shouldReadARelationExistenceAsAField() {
+    const [full, empty] = await this.querier.insertMany(MeasureUnitCategory, [
+      { name: 'existence full' },
+      { name: 'existence empty' },
+    ]);
+    const unit = await this.querier.insertOne(MeasureUnit, { name: 'only', categoryId: full });
+
+    const read = await this.querier.findMany(MeasureUnitCategory, {
+      $select: { name: true, hasUnits: true },
+      $where: { name: { $istartsWith: 'existence' } },
+      $sort: { hasUnits: -1 },
+    });
+    expect(read.map((it) => [it.name, it.hasUnits])).toEqual([
+      ['existence full', true],
+      ['existence empty', false],
+    ]);
+
+    const without = await this.querier.findMany(MeasureUnitCategory, {
+      $select: { id: true },
+      $where: { name: { $istartsWith: 'existence' }, hasUnits: false },
+    });
+    expect(without.map((it) => it.id)).toEqual([empty]);
+
+    await this.querier.deleteOneById(MeasureUnit, unit);
+    const afterDelete = await this.querier.findOne(MeasureUnitCategory, {
+      $select: { hasUnits: true },
+      $where: { id: full },
+    });
+    expect(afterDelete?.hasUnits).toBe(false);
+  }
+
+  /**
+   * A write narrows by a relation aggregate as a read does, inside an `$or` too: an engine that cannot read
+   * a relation in a write's own filter reads the rows first, and writes them by key.
+   */
+  async shouldWriteByARelationAggregate() {
+    const [full, , named] = await this.querier.insertMany(MeasureUnitCategory, [
+      { name: 'written full' },
+      { name: 'written empty' },
+      { name: 'written named' },
+    ]);
+    await this.querier.insertOne(MeasureUnit, { name: 'only', categoryId: full });
+    const $where = { name: { $istartsWith: 'written' }, $or: [{ hasUnits: true }, { name: 'written named' }] };
+
+    const updated = await this.querier.updateMany(MeasureUnitCategory, { $where }, { name: 'written kept' });
+    expect(updated).toBe(2);
+    const kept = await this.querier.findMany(MeasureUnitCategory, {
+      $select: { id: true },
+      $where: { name: 'written kept' },
+      $sort: { name: 1, unitCount: -1 },
+    });
+    expect(kept.map((it) => it.id)).toEqual([full, named]);
+
+    const deleted = await this.querier.deleteMany(MeasureUnitCategory, {
+      $where: { name: { $istartsWith: 'written' }, unitCount: 0 },
+    });
+    expect(deleted).toBe(2);
+    const left = await this.querier.findMany(MeasureUnitCategory, {
+      $select: { id: true },
+      $where: { name: { $istartsWith: 'written' } },
+    });
+    expect(left.map((it) => it.id)).toEqual([full]);
+  }
+
   /** The `kind` of the company with `id`, as stored. */
   protected async kindOf(id: Company['id']) {
     const found = await this.querier.findOneById(Company, id, { $select: { kind: true } });

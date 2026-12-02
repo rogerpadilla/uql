@@ -1,3 +1,5 @@
+import { UqlUsageError } from '../util/uqlError.js';
+import { COLUMN_OPTIONS, type StoredAggregate } from './column.js';
 import type { QueryContext, RelationAggregateSpec, SqlQueryDialect, TriggerRows } from './dialect.js';
 import type { Scalar, AbstractType } from './utility.js';
 
@@ -134,7 +136,7 @@ export type SqlFor<Sql, V> = Sql & { readonly [SQL_VALUE_TYPE]?: V | null };
 /**
  * A relation aggregate as SQL, read off a `computed` field's refs: `(user) => user.resources.count()`.
  * It renders as the correlated subquery a `$count` reads, so a field holding one is read, filtered and
- * sorted like any other.
+ * sorted like any other. Stored, it is a column of its own the database keeps instead.
  *
  * `V` is the value it reads, carried in a phantom field so the aggregate a field declares decides the
  * property's type.
@@ -145,9 +147,23 @@ export class RelationAggregate<V = unknown> extends QuerySql {
   constructor(
     /** What it reads, kept beside the SQL so a read decodes the value the way the target's field does. */
     readonly spec: RelationAggregateSpec,
-    value: QuerySqlFn,
   ) {
-    super(value);
+    // The subquery a `$count` reads, correlated to whichever alias the clause naming the field renders under.
+    super((opts) => {
+      if (!opts.entity) {
+        throw new UqlUsageError(
+          `'${spec.relation}' was read off a definition's refs, so it renders only inside its entity's SQL`,
+        );
+      }
+      opts.dialect.appendRelationAggregate(opts.ctx, opts.entity, spec, opts.prefix);
+    });
+  }
+}
+
+/** A `count` or a `sum`, which a write moves by a delta: `.stored()` makes it a column the database keeps. */
+export class StorableAggregate<V = unknown> extends RelationAggregate<V> {
+  stored(): StoredAggregate<V> {
+    return { [COLUMN_OPTIONS]: { computed: this, stored: true } };
   }
 }
 

@@ -81,6 +81,7 @@ export const PG_FEATURES: SqlDialectFeatures = {
     scope: 'table',
     before: true,
     deferrable: true,
+    transitionTables: true,
   },
   namedLocks: 'session',
   rowSecurity: { subqueries: true },

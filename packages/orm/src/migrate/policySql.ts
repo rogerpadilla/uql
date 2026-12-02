@@ -1,5 +1,5 @@
-import { readsRelations } from '../dialect/abstractDialect.js';
 import type { AbstractSqlDialect } from '../dialect/index.js';
+import { readsRelations } from '../entity/metadata/lookup.js';
 import type { PolicySchema } from '../schema/types.js';
 import {
   type ContextWhere,
@@ -27,7 +27,7 @@ import { sql } from '../util/sql.js';
 import { ownedName } from '../util/sql.util.js';
 import { written } from '../util/triggerWrite.js';
 import { UqlUsageError } from '../util/uqlError.js';
-import { rowNames, sidedSql } from './triggerSql.js';
+import { firesPerStatement, rowNames, sidedSql } from './triggerSql.js';
 
 /** The command each statement a policy holds is, as `CREATE POLICY ... FOR` names it. */
 const COMMANDS: Readonly<Record<EntityAccess, string>> = {
@@ -102,7 +102,7 @@ export function policyTriggers(
     return [];
   }
   const read = contextReader(dialect, meta, columnType);
-  const names = rowNames(dialect);
+  const names = rowNames(firesPerStatement(dialect));
   const refusal = written({
     kind: 'refuse',
     message: movesRefused(entityName(meta)),

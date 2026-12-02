@@ -26,15 +26,27 @@ async function measured(): Promise<Partial<Record<keyof typeof BUDGET_KB, number
   return JSON.parse(stdout);
 }
 
+/**
+ * The steps over budget, measured again while any is, at most `attempts` times, each kept at its least: a database
+ * other suites keep busy splits a result into more reads, never fewer, so only a regression stays over every time.
+ */
+async function overBudget(attempts: number): Promise<string[]> {
+  const least: Partial<Record<keyof typeof BUDGET_KB, number>> = {};
+  let over: (keyof typeof BUDGET_KB)[] = getKeys(BUDGET_KB);
+  for (let attempt = 0; attempt < attempts && over.length; attempt++) {
+    const kb = await measured();
+    for (const step of over) {
+      least[step] = Math.min(least[step] ?? Infinity, Number(kb[step]));
+    }
+    over = over.filter((step) => !(Number(least[step]) < BUDGET_KB[step]));
+  }
+  return over.map((step) => `${step}: ${least[step]}KB`);
+}
+
 it.skipIf(Number(process.versions.node.split('.')[0]) < 24)(
   'should keep each step of a lifecycle within its allocation budget (PostgreSQL)',
   async () => {
-    const kb = await measured();
-
-    const overBudget = getKeys(BUDGET_KB)
-      .filter((step) => !(Number(kb[step]) < BUDGET_KB[step]))
-      .map((step) => `${step}: ${kb[step]}KB`);
-    expect(overBudget).toEqual([]);
+    expect(await overBudget(3)).toEqual([]);
   },
   provisioningTimeout,
 );

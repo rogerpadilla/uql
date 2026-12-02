@@ -4,7 +4,7 @@ import type { SqlDialectName } from './dialect.js';
 import type { PolicyMeta, PolicySection } from './policy.js';
 import type { Querier } from './querier.js';
 import type { EntityAccess, FilterOptions, RelationQuery, Wire } from './query.js';
-import type { ColumnRef, JsonPathRef, QuerySql, SqlFor, RelationAggregate } from './querySql.js';
+import type { ColumnRef, JsonPathRef, QuerySql, SqlFor, RelationAggregate, StorableAggregate } from './querySql.js';
 import type { QueryWhere, QueryWhereFields, RowSide, RowsWhere } from './queryWhere.js';
 import type { StandardSchemaV1 } from './standardSchema.js';
 import type {
@@ -732,15 +732,16 @@ type PickRef<C, K extends keyof C> = (refs: RefMap<C>) => ColumnRef<K & string>;
 
 /**
  * A relation as a `computed` field reads it, its aggregates typed against the related entity. Each
- * reads as a subquery; all but `count` and `sum` are `null` where the relation holds no row.
+ * reads as a subquery; all but `exists`, `count` and `sum` are `null` where the relation holds no row.
  * Declared invariant: measuring `C`'s variance walks every query type it reaches.
  */
 export type RelationRef<in out C> = {
-  count(q?: AggregatePage<C>): RelationAggregate<number>;
+  exists(q?: AggregateFilter<C>): RelationAggregate<boolean>;
+  count(q?: AggregatePage<C>): StorableAggregate<number>;
   sum<K extends FieldKeyOf<C, number | bigint>>(
     pick: PickRef<C, K>,
     q?: AggregateRows<C>,
-  ): RelationAggregate<NonNullable<C[K]>>;
+  ): StorableAggregate<NonNullable<C[K]>>;
   min<K extends FieldKey<C>>(pick: PickRef<C, K>, q?: AggregateRows<C>): RelationAggregate<NonNullable<C[K]> | null>;
   max<K extends FieldKey<C>>(pick: PickRef<C, K>, q?: AggregateRows<C>): RelationAggregate<NonNullable<C[K]> | null>;
   avg<K extends FieldKeyOf<C, number | bigint>>(
@@ -1073,6 +1074,22 @@ export type EntityMeta<E> = {
   readKeys?: readonly FieldKey<E>[];
   /** The fields holding another entity's key, each with that entity, set once resolved: see `referenceKeys`. */
   referenceKeys?: ReadonlyMap<string, EntityGetter>;
+  /** Its stored aggregates, as their triggers keep them, set once resolved where it stores any. */
+  storedAggregates?: readonly StoredAggregateMeta[];
+};
+
+/**
+ * A stored aggregate as its triggers keep it: the rows they watch (the target's, or a many-to-many's junction's) and
+ * the columns of them it reads, the relation joining them to the parent, the predicate a row is counted by, and the
+ * subquery an unstored one reads, which fills the column from the rows already there.
+ */
+export type StoredAggregateMeta = {
+  readonly key: string;
+  readonly subquery: RelationAggregate;
+  readonly relation: RelationMeta;
+  readonly rows: EntityMeta<object>;
+  readonly where: QueryWhere<object>;
+  readonly watched: readonly string[];
 };
 
 /**
