@@ -1,12 +1,12 @@
 # Changelog
 
-Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix. The area is what the change touches: `http`, `client`, `entity`, `querier`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
+Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
 ## [0.120.2] - 2026-12-02
 
-- `.stored()` on a relation's `count()` or `sum()`: a column triggers keep exact, filled by the migration adding it. Not on MongoDB.
-- Migrations install triggers and policies after every table change.
-- `exists()` on a to-many relation: a boolean field, an `EXISTS` on every engine.
+- **New (entity):** `.stored()` on a relation's `count()` or `sum()` keeps it in a column of the parent, read, filtered, sorted and indexed like any field. Triggers on the related table keep it exact through every write, and the migration adding it fills it from the rows already there. Not on MongoDB.
+- **New (migrate):** a migration installs its triggers and policies after all its table changes, so a trigger may use a column another table gains in the same migration.
+- **New (entity):** `exists()` on a to-many relation, `(user) => user.posts.exists({ $where })`: a boolean field telling whether any related row matches, read as an `EXISTS` that stops at the first one, on every engine.
 
 ## [0.120.1] - 2026-12-01
 
