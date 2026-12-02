@@ -4,9 +4,9 @@ Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users,
 
 ## [0.120.2] - 2026-12-02
 
-- `exists()` on a to-many relation: a boolean field, an `EXISTS` on every engine.
 - `.stored()` on a relation's `count()` or `sum()`: a column triggers keep exact, filled by the migration adding it. Not on MongoDB.
 - Migrations install triggers and policies after every table change.
+- `exists()` on a to-many relation: a boolean field, an `EXISTS` on every engine.
 
 ## [0.120.1] - 2026-12-01
 
