@@ -31,9 +31,9 @@ declare module '../index.js' {
 })
 class Invoice {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.number()) tenantId?: number;
-  @Field(f.string()) ownerId?: string;
-  @Field(f.string()) status?: string;
+  @Field(f.number()) tenantId!: number;
+  @Field(f.string()) ownerId!: string;
+  @Field(f.string()) status!: string;
 }
 void Invoice;
 
@@ -43,7 +43,7 @@ void Invoice;
 })
 class Mistyped {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.number()) tenantId?: number;
+  @Field(f.number()) tenantId!: number;
 }
 void Mistyped;
 
@@ -53,7 +53,7 @@ void Mistyped;
 })
 class Misspelled {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.number()) tenantId?: number;
+  @Field(f.number()) tenantId!: number;
 }
 void Misspelled;
 
@@ -81,7 +81,7 @@ void Miswhen;
 })
 class Checked {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.string()) status?: string;
+  @Field(f.string()) status!: string;
 }
 void Checked;
 
@@ -91,7 +91,7 @@ void Checked;
 })
 class Nested {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.string()) status?: string;
+  @Field(f.string()) status!: string;
 }
 void Nested;
 
@@ -101,7 +101,7 @@ void Nested;
 })
 class Misnamed {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.string()) status?: string;
+  @Field(f.string()) status!: string;
 }
 void Misnamed;
 
@@ -111,7 +111,7 @@ const ownTenant = { must: { tenantId: $context.policyTenantId } };
 @Entity({ policies: [ownTenant, { allow: {}, when: { policyUserId: ['root', 'admin'] } }] })
 class SharedTenant {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.number()) tenantId?: number;
+  @Field(f.number()) tenantId!: number;
 }
 void SharedTenant;
 

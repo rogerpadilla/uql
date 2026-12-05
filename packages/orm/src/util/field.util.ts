@@ -189,18 +189,17 @@ export function lacksValue(column: {
 }
 
 /**
- * {@link lacksValue} for an insert leaving the field out, where a computed column, a stamp its trigger fills included,
- * holds a value too, unlike on the rows a migration finds.
+ * What a row holds in a field an insert leaves out: its default, else `null` where it is nullable. `undefined` where
+ * neither, and for a column the database computes.
  */
+export function omittedValue(field: FieldOptions): unknown {
+  if (isDatabaseWritten(field)) return undefined;
+  return field.defaultValue ?? (declaresNotNull(field) ? undefined : null);
+}
+
+/** Whether an insert leaving the field out leaves it with nothing: no {@link omittedValue}, computed or generated. */
 export function lacksValueOnInsert(field: FieldOptions): boolean {
-  return (
-    !isDatabaseWritten(field) &&
-    lacksValue({
-      nullable: !declaresNotNull(field),
-      defaultValue: field.defaultValue,
-      isAutoIncrement: field.autoIncrement === true,
-    })
-  );
+  return !isDatabaseWritten(field) && field.autoIncrement !== true && omittedValue(field) === undefined;
 }
 
 /**

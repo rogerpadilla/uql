@@ -20,7 +20,7 @@ declare module './index.js' {
 class Venue {
   @Field(f.number().autoIncrement()) id?: number;
   @Field(f.number().tenant($context.venueTenant)) venueOwner?: number;
-  @Field(f.number()) seats?: number;
+  @Field(f.number()) seats!: number;
 }
 void Venue;
 

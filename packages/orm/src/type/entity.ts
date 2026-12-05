@@ -96,9 +96,13 @@ export type WritableKey<E> = {
 
 /**
  * What an insert may leave out, the class saying so: `_id`, which MongoDB fills, the version, which uql starts at 0,
- * and what {@link filledKey} lists. A `?` property a write keeps as it is.
+ * what {@link filledKey} lists, and a field holding `null`, which the database fills with it. A `?` property a write
+ * keeps as it is.
  */
-type FilledKey<E> = VersionKey<E> | (('_id' | BrandNames<E, typeof filledKey>) & FieldKey<E>);
+type FilledKey<E> = VersionKey<E> | NullKey<E> | (('_id' | BrandNames<E, typeof filledKey>) & FieldKey<E>);
+
+/** The fields holding `null`; none without `strictNullChecks`, where every type would. */
+type NullKey<E> = [null] extends [{}] ? never : { [K in FieldKey<E>]-?: null extends E[K] ? K : never }[FieldKey<E>];
 
 /**
  * A whole-record write as a caller supplies one: {@link EntityData} without the fields it cannot write,
@@ -106,7 +110,10 @@ type FilledKey<E> = VersionKey<E> | (('_id' | BrandNames<E, typeof filledKey>) &
  * call's payload against the generic write: as a mapped type, it doubled what checking an insert cost.
  */
 export type EntityWrite<E> = EntityData<E, Exclude<WritableKey<E>, FilledKey<E>>> &
-  ([FilledKey<E>] extends [never] ? unknown : { [P in WritableKey<E> & FilledKey<E>]?: E[P] });
+  ([FilledKey<E>] extends [never] ? unknown : FilledData<E, WritableKey<E> & FilledKey<E>>);
+
+/** The fields an insert may leave out, mapped over a parameter constrained to `keyof E` so each stays linked for a rename. */
+type FilledData<E, F extends keyof E> = { [P in F]?: E[P] };
 
 /**
  * A row a trigger's body inserts: an {@link EntityWrite}, the same fields required, each its value or SQL
@@ -848,7 +855,7 @@ export type HookContext = {
 };
 
 /** A defined entity's hook, bivariant in its row, so one typed by its row registers. */
-export type HookFunction = { run(row: object, ctx: HookContext): unknown }['run'];
+export type HookFunction<Row = object> = { run(row: Row, ctx: HookContext): unknown }['run'];
 
 /**
  * An index type with what it needs: a vector index has to name its metric, since engines default to a

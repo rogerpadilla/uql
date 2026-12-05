@@ -53,15 +53,15 @@ export class Mistakes {
   [idKey]?: 'code';
   @Field(f.string().id()) code?: string;
   // @ts-expect-error a NOT NULL column holds no null
-  @Field(f.string()) a?: string | null;
+  @Field(f.string()) a!: string | null;
   // @ts-expect-error a nullable one does, which the property has to admit
   @Field(f.string().nullable()) b?: string;
   // @ts-expect-error the property is the column's type
-  @Field(f.number()) c?: string;
+  @Field(f.number()) c!: string;
   // @ts-expect-error an enum's members
-  @Field(f.enum(['x', 'y'])) d?: 'x' | 'z';
+  @Field(f.enum(['x', 'y'])) d!: 'x' | 'z';
   // @ts-expect-error a foreign key holds its target's key
-  @Field(f.references(() => Author)) e?: string;
+  @Field(f.references(() => Author)) e!: string;
   // @ts-expect-error a version needs the class's `versionKey` brand
   @Field(f.version()) revision?: number;
   // @ts-expect-error an aggregate's value is exact, so the property admits all of it
@@ -80,4 +80,20 @@ export class Unfilled {
   @Field(f.number().autoIncrement()) id?: number;
   // @ts-expect-error a field the brand lets an insert leave out needs something to fill it
   @Field(f.number()) count!: number;
+}
+
+/** `?` says an insert may leave a field out, so it is refused on a column nothing fills. */
+@Entity()
+export class Omissions {
+  @Field(f.string().id()) id?: string;
+  @Field(f.string().nullable()) note?: string | null;
+  @Field(f.number().default(0)) views?: number;
+  @Field(f.date().onInsert(() => new Date())) at?: Date;
+  @Field(f.text().eager(false)) body?: string;
+  // @ts-expect-error a NOT NULL column nothing fills is the insert's to name
+  @Field(f.string()) title?: string;
+  // @ts-expect-error ...so its property does not admit `undefined` either
+  @Field(f.string()) label!: string | undefined;
+  // @ts-expect-error ...a reference included
+  @Field(f.references(() => Author)) authorId?: number;
 }

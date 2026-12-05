@@ -182,7 +182,7 @@ export class User {
 @Entity()
 export class Post {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.references(() => User)) authorId?: number;
+  @Field(f.references(() => User)) authorId!: number;
   @ManyToOne(() => User, { references: (post) => post.authorId }) author?: User;
 }`;
     const { text, unresolved } = codemodFile(written, {}, true, transformFile);
@@ -503,7 +503,7 @@ class Post {
 @Entity()
 class Post {
   [idKey]?: 'id' | 'slug';
-  @Field(f.number().id()) id?: number;
+  @Field(f.number().id()) id!: number;
   @Field(f.string().id()) slug?: string;
 }
 `);

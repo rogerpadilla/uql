@@ -16,6 +16,7 @@
   },
   "devDependencies": {
     "@babel/plugin-proposal-decorators": "^7.29.7",
+    "@babel/preset-typescript": "^7.29.7",
     "@types/node": "^26.6.3",
     "@types/react": "^19.3.0",
     "tsx": "^4.23.15",

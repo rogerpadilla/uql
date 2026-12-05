@@ -1,20 +1,15 @@
 import ts from 'typescript';
 import { applyEdits, type Edit } from './edits.js';
-import { type ChainMethod, chainOf } from './syntax.js';
+import { type ChainMethod, chainOf, fieldColumn, isNumericColumn } from './syntax.js';
 
 type Key = { readonly name: string; readonly column: ts.Expression };
 
 /** The columns a class's `@Field`s declare, by property. */
 function classColumns(node: ts.ClassLikeDeclaration): Key[] {
-  return node.members
-    .filter(ts.isPropertyDeclaration)
-    .flatMap((member) =>
-      (ts.getDecorators(member) ?? []).flatMap(({ expression }) =>
-        ts.isCallExpression(expression) && expression.expression.getText() === 'Field'
-          ? [{ name: member.name.getText(), column: expression.arguments[0] }]
-          : [],
-      ),
-    );
+  return node.members.filter(ts.isPropertyDeclaration).flatMap((member) => {
+    const column = fieldColumn(member);
+    return column ? [{ name: member.name.getText(), column }] : [];
+  });
 }
 
 /** The columns a `fields` object declares, by property. */
@@ -49,10 +44,7 @@ function stateKey(keys: readonly Key[], scope: ts.Node): Edit[] {
   const [{ name: key, column }] = ids;
   const { root, methods } = chainOf(column);
   const names = methods.map(({ name }) => name);
-  const [type] = methods;
-  const numeric =
-    ['number', 'bigint'].includes(type.name) ||
-    (type.name === 'column' && /\b(?:tiny|small|medium|big)?(?:int\d?|integer|serial)\b/i.test(type.call.getText()));
+  const numeric = isNumericColumn(methods);
   const shared = new RegExp(`references:\\s*\\(?\\w+\\)?\\s*=>\\s*\\w+\\.${key}\\b`).test(scope.getText());
   const filled = ['references', 'onInsert', 'default'].some((method) => names.includes(method));
   const declared = methods.some(({ name, call }) => name === 'autoIncrement' && call.arguments.length);

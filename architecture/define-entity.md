@@ -41,7 +41,7 @@ export const Book = defineEntity({
 export interface Book extends InstanceType<typeof Book> {}
 ```
 
-The decorated form reads the same columns: `@Field(f.string().nullable()) subtitle?: string | null`,
+The decorated form reads the same columns: `@Field(f.string().nullable()) subtitle!: string | null`,
 `@Computed((book) => f.string().as(sql`...`))`, and `@Entity({ indexes: (book, index) => [...] })`.
 
 - A column is a builder, as in Zod: NOT NULL unless `.nullable()`, and only the options its type takes are

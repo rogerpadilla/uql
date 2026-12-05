@@ -1,9 +1,10 @@
 /**
  * A field declared present (`!`) is present on every read that selects it, and an insert names it, but
- * for what is filled: `_id`, the version, and what the `filledKey` brand lists. Type-checked
- * by `bun run ts` only.
+ * for what is filled: `_id`, the version, what the `filledKey` brand lists, and a field holding `null`,
+ * which the database fills with it. Type-checked by `bun run ts` only.
  */
 import { v7 as uuidv7 } from 'uuid';
+import { expectTypeOf } from 'vitest';
 import { defineEntity, Entity, f, Field, ManyToOne, OneToMany } from '../entity/index.js';
 import { filledKey, fixedKey, idKey, type Querier, type Type, updateTable, versionKey } from '../index.js';
 
@@ -21,8 +22,8 @@ class Article {
   @Field(f.uuid().id().onInsert(uuidv7)) id!: string;
   @Field(f.string()) slug!: string;
   @Field(f.number().default(0)) views?: number;
-  @Field(f.string().nullable()) summary?: string | null;
-  @Field(f.references(() => Author).nullable()) authorId?: string | null;
+  @Field(f.string().nullable()) summary!: string | null;
+  @Field(f.references(() => Author).nullable()) authorId!: string | null;
   @ManyToOne(() => Author, { references: (article) => article.authorId }) author?: Author;
 }
 
@@ -82,6 +83,7 @@ export async function aReadHasWhatTheEntityDeclaresPresent() {
   const [whole] = await querier.findMany(Article, {});
   // @ts-expect-error an optional field stays optional
   const views: number = whole.views;
+  expectTypeOf(whole.summary).toEqualTypeOf<string | null>();
   return [read, views];
 }
 

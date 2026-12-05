@@ -79,7 +79,7 @@ const Member = defineEntity({
 @Entity({ wire: ['read', 'insert'] })
 class WiredVault {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.string().wire(false)) secret?: string;
+  @Field(f.string().wire(false)) secret!: string;
   @Field(f.number().nullable()) parentId?: number | null;
   @ManyToOne(() => WiredVault, { references: (vault) => vault.parentId, wire: ['insert'] }) parent?: WiredVault;
 }

@@ -93,13 +93,13 @@ declare const querier: Querier;
 export async function rowsAreDerived() {
   const [book] = await querier.findMany(Book, { $select: { title: true, subtitle: true, status: true } });
   const title: string = book.title;
-  const subtitle: string | null | undefined = book.subtitle;
+  expectTypeOf(book.subtitle).toEqualTypeOf<string | null>();
   const status: 'draft' | 'published' = book.status;
   // @ts-expect-error a nullable column reads `null`
   const definite: string = book.subtitle;
   // @ts-expect-error not selected
   book.stock;
-  return [title, subtitle, status, definite];
+  return [title, status, definite];
 }
 
 export async function relationsAreTypedThroughCycles() {
@@ -207,7 +207,7 @@ export async function readsPayload(querier: Querier) {
   expectTypeOf(row.settings?.billing.plan).toEqualTypeOf<string | undefined>();
   expectTypeOf(row.settings?.nickname).toEqualTypeOf<string | undefined>();
   expectTypeOf(row.tags?.[0]).toEqualTypeOf<string | undefined>();
-  expectTypeOf(row.loose).toEqualTypeOf<Json | null | undefined>();
+  expectTypeOf(row.loose).toEqualTypeOf<Json | null>();
 }
 
 /** An aggregate over a to-many is declared with it, typed by its target's columns, and reads as a computed column. */
@@ -359,7 +359,7 @@ defineEntity({ name: 'Bare', fields: { id: f.number().autoIncrement(), title: f.
 })
 export class BareDecorated {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.string()) title?: string;
+  @Field(f.string()) title!: string;
 }
 
 /** Columns paired by hand hold the same type, as a single foreign key holds its target's key. */
@@ -462,3 +462,40 @@ const AbstractHolder = defineEntity({
 defineEntity({ name: 'HoldsAbstract', fields: { id: f.number().autoIncrement(), holderId: f.number() } })
   // @ts-expect-error a relation needs a table to join, and an abstract base is never one
   .relations((rel) => ({ holder: () => rel.manyToOne(AbstractHolder, { references: (r) => r.holderId }) }));
+
+/** Each hook is handed what its event has: the caller's write, the rows a delete removes, or what a read projected. */
+export const Journal = defineEntity({
+  name: 'Journal',
+  fields: { id: f.number().autoIncrement(), body: f.string(), note: f.string().nullable() },
+}).hooks({
+  beforeInsert: [
+    (row) => {
+      expectTypeOf(row.note).toEqualTypeOf<string | null | undefined>();
+      const body: string = row.body;
+      return body;
+    },
+  ],
+  beforeUpdate: [
+    (row) => {
+      // @ts-expect-error an update names only what it changes
+      const body: string = row.body;
+      return body;
+    },
+  ],
+  beforeDelete: [(row) => expectTypeOf(row.note).toEqualTypeOf<string | null>()],
+  afterLoad: [
+    (row) => {
+      // @ts-expect-error a read's projection may leave it out
+      const body: string = row.body;
+      return body;
+    },
+  ],
+});
+
+/** A function typed by the whole row still registers, as one written before hooks were typed by event did. */
+const stamped = (row: Stamped) => row.note?.trim();
+export const Stamped = defineEntity({
+  name: 'Stamped',
+  fields: { id: f.number().autoIncrement(), note: f.string().nullable() },
+}).hooks({ beforeInsert: [stamped], beforeUpdate: [stamped] });
+export interface Stamped extends InstanceType<typeof Stamped> {}

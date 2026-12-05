@@ -39,7 +39,7 @@ function vectorTable(type: VectorIndexType, distance: VectorDistance) {
 @Entity({ name: TABLE })
 class Unindexed {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.vector(2)) vec?: number[];
+  @Field(f.vector(2)) vec!: number[];
 }
 
 const at = (degrees: number) => [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)];

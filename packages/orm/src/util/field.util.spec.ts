@@ -13,6 +13,8 @@ import {
   hasTriggers,
   isFieldKey,
   isIntegerColumn,
+  lacksValueOnInsert,
+  omittedValue,
 } from './field.util.js';
 import { memberRefs, sql } from './sql.js';
 
@@ -91,6 +93,26 @@ describe('declaresNotNull', () => {
   it('should read a column as NOT NULL unless it declares nullable', () => {
     expect(declaresNotNull({ type: String })).toBe(true);
     expect(declaresNotNull({ type: String, nullable: true })).toBe(false);
+  });
+});
+
+describe('omittedValue', () => {
+  it('should hold the default, else null where nullable, as a row an insert left the field out of does', () => {
+    expect(omittedValue({ type: Number, defaultValue: 0 })).toBe(0);
+    expect(omittedValue({ type: Number, nullable: true, defaultValue: 3 })).toBe(3);
+    expect(omittedValue({ type: String, nullable: true })).toBe(null);
+    expect(omittedValue({ type: String })).toBe(undefined);
+    expect(omittedValue({ type: String, nullable: true, computed: sql`upper(name)` })).toBe(undefined);
+  });
+});
+
+describe('lacksValueOnInsert', () => {
+  it('should read a field as lacking a value where nothing fills it', () => {
+    expect(lacksValueOnInsert({ type: String })).toBe(true);
+    expect(lacksValueOnInsert({ type: String, nullable: true })).toBe(false);
+    expect(lacksValueOnInsert({ type: String, defaultValue: 'a' })).toBe(false);
+    expect(lacksValueOnInsert({ type: Number, autoIncrement: true })).toBe(false);
+    expect(lacksValueOnInsert({ type: String, computed: sql`upper(name)` })).toBe(false);
   });
 });
 

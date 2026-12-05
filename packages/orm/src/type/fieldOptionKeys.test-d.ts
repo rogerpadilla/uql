@@ -8,13 +8,13 @@ import type { Json } from './utility.js';
 class TypoRejected {
   @Field(f.number().autoIncrement()) id?: number;
   // @ts-expect-error - 'nulable' is not an option
-  @Field(f.string().nulable()) a?: string | null;
+  @Field(f.string().nulable()) a!: string | null;
 }
 
 @Entity()
 class RealOptionsStillCompile {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.string().unique().index().name('the_name')) a?: string;
+  @Field(f.string().unique().index().name('the_name')) a!: string;
   @Field(f.number().nullable().default(0).precision(10).scale(2)) b?: number | null;
 }
 

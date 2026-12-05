@@ -12,14 +12,15 @@ class Ledger {
   [idKey]?: 'id' | 'alternateKey';
   @Field(f.number().id()) id!: number;
 
-  @Field(f.string().nullable()) note?: string | null;
-  @Field(f.string()) code?: string;
+  @Field(f.string().nullable()) note!: string | null;
+  @Field(f.string().nullable()) loose?: string | null;
+  @Field(f.string()) code!: string;
 
   // @ts-expect-error the column holds null, and the property does not admit it
   @Field(f.string().nullable()) tight?: string;
 
   // @ts-expect-error a NOT NULL column never reads null, so a property admitting it says what is not so
-  @Field(f.string()) wide?: string | null;
+  @Field(f.string()) wide!: string | null;
 
   // A key is NOT NULL on every engine, a composite one's every column too.
   @Field(f.number().id()) alternateKey!: number;

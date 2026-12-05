@@ -107,7 +107,7 @@ describe('runHooks', () => {
         (note) => void (note.body = note.body?.trim() ?? null),
       ],
     });
-    const note: InstanceType<typeof Note> = { id: 1, body: ' hi ' };
+    const note: InstanceType<typeof Note> = { id: 1, body: ' hi ', seen: null };
 
     await runHooks(Note, 'beforeInsert', [note], ctx);
 
@@ -121,7 +121,7 @@ describe('runHooks', () => {
       fields: { by: f.string().nullable() },
     }).hooks({ beforeInsert: [(row) => void (row.by ??= 'base')] });
     const Note = defineEntity({ name: 'Note', extends: Stamped, fields: { id: f.number().autoIncrement() } });
-    const note: InstanceType<typeof Note> = { id: 1 };
+    const note: InstanceType<typeof Note> = { id: 1, by: null };
 
     await runHooks(Note, 'beforeInsert', [note], ctx);
 

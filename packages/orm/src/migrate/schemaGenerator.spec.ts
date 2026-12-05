@@ -30,7 +30,7 @@ class TestUser {
   email?: string | null;
 
   @Field(f.string())
-  password?: string;
+  password!: string;
 
   @Field(f.number().nullable().onInsert(Date.now))
   createdAt?: number | null;

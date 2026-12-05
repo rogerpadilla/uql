@@ -57,9 +57,9 @@ export const Node = defineEntity({
 
 export function row(book: Book, author: Author) {
   expectTypeOf(book.title).toEqualTypeOf<string>();
-  expectTypeOf(book.subtitle).toEqualTypeOf<string | null | undefined>();
+  expectTypeOf(book.subtitle).toEqualTypeOf<string | null>();
   expectTypeOf(book.status).toEqualTypeOf<'draft' | 'published'>();
-  expectTypeOf(book.meta).toEqualTypeOf<Json<{ lang: string }> | null | undefined>();
+  expectTypeOf(book.meta).toEqualTypeOf<Json<{ lang: string }> | null>();
   expectTypeOf(book.shout).toEqualTypeOf<string>();
   expectTypeOf(book.author).toEqualTypeOf<InstanceType<typeof Author> | undefined>();
   expectTypeOf(author.books).toEqualTypeOf<InstanceType<typeof Book>[] | undefined>();
@@ -70,7 +70,9 @@ export function row(book: Book, author: Author) {
   expectTypeOf(author.inStock).toEqualTypeOf<boolean>();
   expectTypeOf(book[idKey]).toEqualTypeOf<'id' | undefined>();
   expectTypeOf(book[versionKey]).toEqualTypeOf<'version' | undefined>();
-  expectTypeOf(book[filledKey]).toEqualTypeOf<'id' | 'stock' | 'status' | undefined>();
+  expectTypeOf(book[filledKey]).toEqualTypeOf<
+    'id' | 'subtitle' | 'stock' | 'status' | 'meta' | 'version' | 'editorId' | undefined
+  >();
 }
 
 export const Mistakes = defineEntity({

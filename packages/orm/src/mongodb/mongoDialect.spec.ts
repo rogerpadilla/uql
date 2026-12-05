@@ -62,7 +62,7 @@ class MongoCart {
 @Entity()
 class MongoCartLine {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.references(() => MongoCart)) cartId?: number;
+  @Field(f.references(() => MongoCart)) cartId!: number;
 }
 
 const cond = (n: number) => relTempField('cond', n);
@@ -2468,7 +2468,7 @@ class MongoDialectSpec implements Spec {
       { _id: 7, description: 'given' },
     ]);
     expect(this.dialect.getPersistables(getMeta(Doc), [{ title: 'minted' }], 'onInsert')).toEqual([
-      { title: 'minted' },
+      { title: 'minted', parentId: null },
     ]);
   }
 
@@ -2476,7 +2476,8 @@ class MongoDialectSpec implements Spec {
    * The seam into the driver. A key, and any field that references one, becomes an `ObjectId` when
    * it is a valid 24-hex string, so a write agrees with the filter that will later look for it;
    * anything else is stored as given, which is how a `uuidv7` or a number key keeps its value.
-   * The key maps to `_id` on an insert and is left out of an update, where `_id` is immutable.
+   * The key maps to `_id` on an insert and is left out of an update, where `_id` is immutable. A nullable
+   * field an insert leaves out is written `null`, as SQL stores it.
    */
   shouldMapTheKeyAndReferencesIntoTheWire() {
     const meta = getMeta(Doc);
@@ -2486,7 +2487,7 @@ class MongoDialectSpec implements Spec {
       { _id: new ObjectId(hex), parentId: new ObjectId(hex), title: 'a' },
     ]);
     expect(this.dialect.getPersistables(meta, [{ id: 'not-an-object-id', title: 'b' }], 'onInsert')).toEqual([
-      { _id: 'not-an-object-id', title: 'b' },
+      { _id: 'not-an-object-id', title: 'b', parentId: null },
     ]);
     expect(this.dialect.getPersistables(getMeta(Invoice), [{ id: 5100, description: 'c' }], 'onInsert')).toEqual([
       { _id: 5100, description: 'c' },

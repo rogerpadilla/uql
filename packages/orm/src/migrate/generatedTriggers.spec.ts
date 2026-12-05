@@ -6,7 +6,7 @@ import { MsSqlDialect } from '../mssql/mssqlDialect.js';
 import { MySqlDialect } from '../mysql/mysqlDialect.js';
 import { PostgresDialect } from '../postgres/postgresDialect.js';
 import { SqliteDialect } from '../sqlite/sqliteDialect.js';
-import { idKey } from '../type/index.js';
+import { idKey, type Type } from '../type/index.js';
 import { sql } from '../util/sql.js';
 import { aggregateTriggers, keptAggregatesByRows, stampTriggers } from './generatedTriggers.js';
 import { renderTrigger } from './triggerSql.js';
@@ -29,7 +29,7 @@ class Book {
   @Field(f.number().autoIncrement()) id?: number;
   @Field(f.references(() => Shelf).nullable()) shelfId?: number | null;
   @Field(f.number().nullable()) pages?: number | null;
-  @Field(f.boolean()) lent?: boolean;
+  @Field(f.boolean()) lent!: boolean;
   @Field(f.string().nullable()) title?: string | null;
 }
 
@@ -41,14 +41,14 @@ class Label {
 @Entity()
 class ShelfLabel {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.references(() => Shelf)) shelfId?: number;
-  @Field(f.references(() => Label)) labelId?: number;
+  @Field(f.references(() => Shelf)) shelfId!: number;
+  @Field(f.references(() => Label)) labelId!: number;
 }
 
 afterAll(() => [Shelf, Book, Label, ShelfLabel].forEach(removeEntity));
 
 /** Every statement keeping the shelf's aggregates on `rows`, in the order a migration installs them. */
-const keeping = (dialect: AbstractSqlDialect, rows: typeof Book | typeof ShelfLabel) => {
+const keeping = (dialect: AbstractSqlDialect, rows: Type<object>) => {
   const meta = getMeta(rows);
   const kept = keptAggregatesByRows([Shelf, Book, Label, ShelfLabel]).get(rows) ?? [];
   return aggregateTriggers(dialect, meta, kept).map((trigger, i) => renderTrigger(dialect, meta, trigger, i));

@@ -15,10 +15,10 @@ import { keysetRead } from './keyset.js';
 class Order {
   @Field(f.string().id()) id?: string;
   @Field(f.number().nullable()) createdAt?: number | null;
-  @Field(f.string().unique()) code?: string;
+  @Field(f.string().unique()) code!: string;
   @Field(f.string().nullable().unique()) ref?: string | null;
-  @Field(f.string()) region?: string;
-  @Field(f.number()) serial?: number;
+  @Field(f.string()) region!: string;
+  @Field(f.number()) serial!: number;
   @Field(f.string().nullable()) batch?: string | null;
   @Field(f.string().nullable()) status?: string | null;
   @Field(f.date().nullable()) placedAt?: Date | null;
@@ -51,7 +51,7 @@ const meta = getMeta(Order);
 const lowest = (q: QueryKeyset<Order>) => keysetRead(meta, q, true);
 const highest = (q: QueryKeyset<Order>) => keysetRead(meta, q, false);
 /** The cursor at `row`, read off the page it alone makes. */
-const cursorAt = (q: QueryKeyset<Order>, row: Order): string => {
+const cursorAt = (q: QueryKeyset<Order>, row: Partial<Order>): string => {
   const { endCursor } = lowest(q).page([row]);
   assertDefined(endCursor);
   return endCursor;
@@ -363,7 +363,7 @@ describe('a page', () => {
   });
 
   it('should refuse to mint a cursor over a value no scalar carries', () => {
-    const point: Order = { id: 'a' };
+    const point: Partial<Order> = { id: 'a' };
     // What a driver hands back for a point, whatever the entity declares.
     Reflect.set(point, 'spot', { x: 1, y: 2 });
     expect(() => cursorAt({ $sort: { spot: 1, id: 1 }, $limit: 2 }, point)).toThrow(

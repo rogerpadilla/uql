@@ -33,9 +33,10 @@ export type KeysetRead<E> = {
   readonly query: Query<E>;
   /**
    * Builds the page from the rows `query` returns: drops the extra row, restores the order of rows read
-   * backward, mints a cursor from the first and last rows, and removes the keys the projection left out.
+   * backward, mints a cursor from the first and last rows, and removes the keys the projection left out. Any row
+   * shape the query projects: only its sort keys are read.
    */
-  readonly page: (rows: readonly E[]) => CursorPage<E>;
+  readonly page: <R extends object>(rows: readonly R[]) => CursorPage<R>;
 };
 
 /**
@@ -71,8 +72,8 @@ export function keysetRead<E extends object>(
           ),
     $limit: q.$limit + 1,
   };
-  const mint = (row: E) => mintCursor(meta, fingerprint, keys, row);
-  const page = (rows: readonly E[]): CursorPage<E> => {
+  const mint = (row: object) => mintCursor(meta, fingerprint, keys, row);
+  const page = <R extends object>(rows: readonly R[]): CursorPage<R> => {
     const more = rows.length > q.$limit;
     const items = rows.slice(0, q.$limit);
     if (backward) {

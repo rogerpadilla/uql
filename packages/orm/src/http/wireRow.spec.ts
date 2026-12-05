@@ -6,27 +6,27 @@ import { readWireData, readWirePayload, readWireQuery, writeWireData } from './w
 @Entity()
 class WireAccount {
   @Field(f.bigint().autoIncrement()) id?: bigint;
-  @Field(f.string()) name?: string;
+  @Field(f.string()) name!: string;
   @OneToMany(() => Ledger) ledgers?: InstanceType<typeof Ledger>[];
 }
 
 @Entity()
 class WireTransfer {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.references(() => WireAccount)) accountId?: bigint;
+  @Field(f.references(() => WireAccount)) accountId!: bigint;
 }
 
 @Entity()
 class WireOrder {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.bigint()) total?: bigint;
-  @Field(f.json()) items?: Json<string[]>;
+  @Field(f.bigint()) total!: bigint;
+  @Field(f.json()) items!: Json<string[]>;
 }
 
 @Entity()
 class WireNote {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.string()) text?: string;
+  @Field(f.string()) text!: string;
 }
 
 const Ledger = defineEntity({

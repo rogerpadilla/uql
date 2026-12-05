@@ -45,6 +45,7 @@ import type {
   EntityData,
   UpdatePayload,
   EntityMeta,
+  FieldKey,
   FieldOptions,
   FieldUpdateOp,
   Query,
@@ -80,8 +81,10 @@ import {
   countedRelations,
   entityName,
   fieldUpdateOf,
+  fieldKeys,
   fillOnFields,
   filterFieldKeys,
+  omittedValue,
   findVectorIndex,
   findVectorSort,
   definedEntries,
@@ -1751,21 +1754,27 @@ export class MongoDialect extends AbstractDialect {
     const payloads = fillOnFields(meta, payload, callbackKey);
     // Keys are resolved per document so heterogeneous payloads keep every provided field.
     const inserting = callbackKey === 'onInsert';
+    // MongoDB has no defaults: what SQL stores in a field an insert leaves out is written here.
+    const omitted = new Set(inserting ? fieldKeys(meta, (field) => omittedValue(field) !== undefined) : []);
     return payloads.map((it) => {
+      const valueOf = (key: FieldKey<E>) =>
+        it[key] === undefined && omitted.has(key) ? omittedValue(fieldOf(meta, key)) : it[key];
       // The key is `_id` on an insert and immutable on an update, so it is left out of one: written under its
       // own name beside the `_id` the driver minted, it would be unreachable by the value the caller held.
-      const named = inserting && it[idKey] != null;
-      if (inserting && !named) {
-        // Nothing named the key, so the database is being asked to mint one.
+      const id = inserting ? valueOf(idKey) : undefined;
+      assertNoRaw(id, 'a write');
+      if (inserting && id == null) {
+        // Nothing gave the key a value, so the database is being asked to mint one.
         this.assertMintableKey(meta, fieldOf(meta, idKey));
       }
-      const doc: Document = named ? { [ID_KEY]: this.toWireId(it[idKey]) } : {};
-      for (const key of filterFieldKeys(meta, it, callbackKey)) {
+      const doc: Document = id == null ? {} : { [ID_KEY]: this.toWireId(id) };
+      for (const key of new Set([...filterFieldKeys(meta, it, callbackKey), ...omitted])) {
         if (key === idKey) continue;
-        const field = fieldOf(meta, key);
-        const value = it[key];
+        const value = valueOf(key);
         assertNoRaw(value, 'a write');
-        doc[this.resolveColumnName(key, field)] = referenceKeys(meta).has(key) ? this.toWireId(value) : value;
+        doc[this.resolveColumnName(key, fieldOf(meta, key))] = referenceKeys(meta).has(key)
+          ? this.toWireId(value)
+          : value;
       }
       // Keyed by column, which the driver's types read as `E`'s keys: they name the same fields.
       return doc as Partial<E>;

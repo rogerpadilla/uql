@@ -7,7 +7,7 @@ export class Todo {
   id?: number;
 
   @Field(f.string())
-  title?: string;
+  title!: string;
 
   @Field(f.boolean().nullable().default(false))
   completed?: boolean | null;

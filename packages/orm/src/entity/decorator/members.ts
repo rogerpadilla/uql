@@ -60,18 +60,18 @@ type MemberContext<O, P, N, M, Filled, Key, Lock> = ClassFieldDecoratorContext<O
   ([Lock] extends [true] ? VersionIsBranded<O> : unknown);
 
 /** An {@link AdmittingDecorator} for a column: its class is the decorator's own, and `K` is the key it references, `never` if none. */
-type ColumnDecorator<V, M, Filled, Key, Lock, K = never> = <This, P extends V | undefined, N extends PropertyKey>(
+type ColumnDecorator<V, M, Filled, Key, Lock, K> = <This, P extends V | undefined, N extends PropertyKey>(
   value: undefined,
   context: MemberContext<This, P, N, M, Filled, Key, Lock> & PropertyHoldsKey<P, K>,
 ) => void;
 
 /**
- * A {@link ColumnDecorator} for a key nothing fills, its own signature so no other property pays for its check.
- * `P extends V` refuses the `undefined` an insert could pass, wherever `strictNullChecks` tells it apart.
+ * A {@link ColumnDecorator} for a column an insert has to name, its own signature so no other property pays for its
+ * check: the property is neither `?` nor admits `undefined`, wherever `strictNullChecks` tells it apart.
  */
-type SuppliedKeyDecorator<V, K> = <This, P extends V, N extends PropertyKey>(
+type RequiredColumnDecorator<V, Key, K> = <This, P extends V, N extends PropertyKey>(
   value: undefined,
-  context: MemberContext<This, P, N, never, false, true, false> & PropertyHoldsKey<P, K> & KeyIsRequired<This, N>,
+  context: MemberContext<This, P, N, never, false, Key, false> & PropertyHoldsKey<P, K> & IsRequired<This, N>,
 ) => void;
 
 /** Refuses a property that does not hold the key a column references: a builder cannot say, a property brands what it does not. */
@@ -86,7 +86,7 @@ type ReferencedKeyOf<O> = O extends { readonly type: unknown; readonly reference
   ? NonNullable<ReferencedKey<C>>
   : never;
 
-/** A field the `filledKey` brand lets an insert leave out, which only a default can then fill. */
+/** A field the `filledKey` brand lets an insert leave out, which something has to fill: a default, a generator or `null`. */
 type FilledIfBranded<O, N, Filled> = [Filled] extends [true]
   ? unknown
   : typeof filledKey extends keyof O
@@ -97,21 +97,23 @@ type FilledIfBranded<O, N, Filled> = [Filled] extends [true]
 
 /** What `Field` answers: a column's own checks, and that a property holds the key its column references. */
 type FieldDecorator<O, V> =
-  IsKey<O, V> extends 'supplied'
-    ? SuppliedKeyDecorator<V, ReferencedKeyOf<O>>
-    : ColumnDecorator<
+  InsertMayOmit<O, V> extends true
+    ? ColumnDecorator<
         Narrowable<V> | NullOf<O>,
         NullOf<O>,
         O extends FilledOptions ? true : false,
-        IsKey<O, V>,
+        IsKey<O>,
         O extends { readonly version: true } ? true : false,
         ReferencedKeyOf<O>
-      >;
+      >
+    : RequiredColumnDecorator<Narrowable<V>, IsKey<O>, ReferencedKeyOf<O>>;
+
+type IsKey<O> = O extends { readonly isId: true } ? true : false;
 
 /**
  * Declares a persisted field, the property checked against the column: `@Field(f.string()) name!: string;`, and
- * `@Field(f.string().nullable()) bio?: string | null;` for a column holding `null`. A key is `f.number().autoIncrement()`.
- * @example `@Field(f.references(() => User).nullable()) userId?: number | null;`
+ * `@Field(f.string().nullable()) bio!: string | null;` for a column holding `null`, which an insert may leave out. A key is `f.number().autoIncrement()`.
+ * @example `@Field(f.references(() => User).nullable()) userId!: number | null;`
  */
 export function Field<O, V>(column: Column<O, V>): FieldDecorator<O, V>;
 export function Field(column: Column) {
@@ -149,18 +151,18 @@ type ComputedAdmits<C> = C extends RelationAggregate<infer V> ? V : C extends Co
 type Narrowable<V> = IsEqual<V, Json> extends true ? JsonBrand | readonly JsonBrand[] : V;
 
 /**
- * Whether the column is a key, which the class has to name, and `'supplied'` where no engine fills it: a text key is
- * one MongoDB fills, which an entity cannot rule out.
+ * Whether an insert may leave the column out: something fills it, a read never loads it, or it is a text key that
+ * references nothing, which MongoDB mints and an entity cannot rule out. A column whose options are erased says nothing.
  */
-type IsKey<O, V> = O extends { readonly isId: true }
-  ? O extends FilledOptions
+type InsertMayOmit<O, V> = unknown extends O
+  ? true
+  : O extends FilledOptions | { readonly eager: false }
     ? true
-    : O extends { readonly references: unknown }
-      ? 'supplied'
-      : [V] extends [number | bigint]
-        ? 'supplied'
+    : O extends { readonly isId: true; readonly references?: never }
+      ? [V] extends [number | bigint]
+        ? false
         : true
-  : false;
+      : false;
 
 /**
  * A key the type level cannot name, reported on each key column that leaves it unnamed. Where no `idKey`
@@ -169,10 +171,10 @@ type IsKey<O, V> = O extends { readonly isId: true }
  */
 type KeyIsNamed<This> = [NamedIdKey<This>] extends [never] ? { readonly __keyNeedsIdKeyBrand: true } : unknown;
 
-/** A key nothing fills cannot be `?`, which would let an insert leave it out: read off the key, as its type cannot tell without `strictNullChecks`. */
-type KeyIsRequired<O, N> = N extends keyof O
+/** A column an insert names cannot be `?`: read off the key, as its type cannot tell without `strictNullChecks`. */
+type IsRequired<O, N> = N extends keyof O
   ? {} extends Pick<O, N>
-    ? { readonly __keyNothingFillsMustBeRequired: true }
+    ? { readonly __nothingFillsThisColumnSoItCannotBeOptional: true }
     : unknown
   : unknown;
 

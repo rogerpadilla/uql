@@ -2,11 +2,12 @@ import type { Column, ColumnOptionsOf, ColumnValueOf, FilledOptions, NullOf } fr
 import type {
   BrandNames,
   CheckSection,
+  EntityWrite,
   FilterSection,
   filledKey,
   fixedKey,
-  HookContext,
   HookEvent,
+  HookFunction,
   idKey,
   readOnly,
   IdValue,
@@ -22,6 +23,7 @@ import type {
   ToManyRefs,
   ToManyRelationKey,
   TriggerSection,
+  UpdatePayload,
   versionKey,
 } from './entity.js';
 import type { PolicySection } from './policy.js';
@@ -52,15 +54,8 @@ type RowKey<C> = C extends AbstractType<infer R> ? NonNullable<IdValue<R>> : nev
 /** The keys of `F` whose column is a `C`. */
 type FlagKeys<F, C> = { [K in keyof F]-?: F[K] extends C ? K : never }[keyof F];
 
-/**
- * The columns as a row reads them, mapped over parameters constrained to `keyof F` so each key stays linked to
- * its declaration for a rename. A nullable column may be absent on insert and reads `null`.
- */
-export type ColumnRow<
-  F,
-  Nullable extends keyof F = FlagKeys<F, Column<{ readonly nullable: true }>>,
-  Present extends keyof F = Exclude<keyof F, Nullable>,
-> = { -readonly [K in Present]-?: ColumnValueOf<F[K]> } & { -readonly [K in Nullable]?: ColumnValueOf<F[K]> | null };
+/** The columns as a row reads them. A nullable column reads `null`, which also lets an insert leave it out. */
+export type ColumnRow<F> = { -readonly [K in keyof F]-?: FieldValue<F[K]> };
 
 /** A map of fields as a row reads them, never written: required, except an `eager(false)` column, which may be absent. */
 type ReadRow<M> = {
@@ -206,8 +201,18 @@ export type DefineEntityOptions<F extends DefinedFields, B = object, BK = unknow
   readonly fields: F;
 };
 
-/** A hook a defined entity runs on a row; a promise it returns is awaited. */
-type DefinedHook<Row> = (row: Row, ctx: HookContext) => unknown;
+/** What each event hands its hooks: the caller's write, the rows a delete removes, or a read's rows as its projection narrowed them. */
+type HookRows<Row> = {
+  readonly beforeInsert: EntityWrite<Row>;
+  readonly afterInsert: EntityWrite<Row>;
+  readonly beforeUpdate: UpdatePayload<Row>;
+  readonly afterUpdate: UpdatePayload<Row>;
+  readonly beforeUpsert: EntityWrite<Row>;
+  readonly afterUpsert: EntityWrite<Row>;
+  readonly beforeDelete: Row;
+  readonly afterDelete: Row;
+  readonly afterLoad: Partial<Row>;
+};
 
 /**
  * What a defined entity declares after its columns, each section typed by the columns now fixed, so none is inferred
@@ -224,7 +229,7 @@ type DefinedSections<Row, Key, Columns, B, Abstract> = {
   filters(filters: FilterSection<Row>): DefinedEntity<Row, Key, Columns, B, Abstract>;
   policies(policies: PolicySection<Row>): DefinedEntity<Row, Key, Columns, B, Abstract>;
   /** Functions each lifecycle event runs on the row, in order, given the querier writing it. */
-  hooks(hooks: { readonly [E in HookEvent]?: readonly DefinedHook<Row>[] }): DefinedEntity<
+  hooks(hooks: { readonly [E in HookEvent]?: readonly HookFunction<HookRows<Row>[E]>[] }): DefinedEntity<
     Row,
     Key,
     Columns,

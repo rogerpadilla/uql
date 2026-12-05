@@ -57,6 +57,7 @@ import {
 } from './keyMaps.js';
 import { toMigrationBuilders } from './migrationBuilders.js';
 import { toSidedPolicies } from './policyChecks.js';
+import { toPresentFields } from './presentFields.js';
 import { relationTargetFor } from './relationTarget.js';
 import { toRelationTargets } from './relationTargets.js';
 import { toPolicies } from './securityFilters.js';
@@ -955,7 +956,8 @@ export function transformFile(
   const migrated = toMigrationBuilders(source.fileName, builders.text, locate);
   const policies = toPolicies(source.fileName, migrated.text, locate);
   const sided = toSidedPolicies(source.fileName, policies.text, locate);
-  const text = toRelationTargets(source.fileName, toGeneratedKeys(source.fileName, sided.text));
+  const keyed = toGeneratedKeys(source.fileName, sided.text);
+  const text = toRelationTargets(source.fileName, toPresentFields(source.fileName, keyed));
   return {
     fileName: source.fileName,
     text,

@@ -10,8 +10,8 @@ import { MySqlDialect } from './mysqlDialect.js';
 @Entity()
 class Shouted {
   @Field(f.string().id()) id?: string;
-  @Field(f.string()) first?: string;
-  @Field(f.number()) age?: number;
+  @Field(f.string()) first!: string;
+  @Field(f.number()) age!: number;
   @Computed((row) => f.string().as(sql`${row.first} || '!'`)) readonly shout?: string;
 }
 

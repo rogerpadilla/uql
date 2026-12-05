@@ -2,8 +2,17 @@ import { expect } from 'vitest';
 import { withContext } from '../context/context.js';
 import { Entity, f, Field, getEntities, getMeta } from '../entity/index.js';
 import { AbstractQuerierIt } from '../querier/abstractQuerier-test.js';
-import { assertDefined, createSpec, MeasureUnitCategory, mongoUri, Profile, TypedRow, User } from '../test/index.js';
-import { sql } from '../util/index.js';
+import {
+  assertDefined,
+  createSpec,
+  DefaultedKey,
+  MeasureUnitCategory,
+  mongoUri,
+  Profile,
+  TypedRow,
+  User,
+} from '../test/index.js';
+import { currentTimestamp, sql } from '../util/index.js';
 import type { MongodbQuerier } from './mongodbQuerier.js';
 import { MongodbQuerierPool } from './mongodbQuerierPool.js';
 
@@ -20,6 +29,22 @@ class Ticket {
 
   @Field(f.string().nullable())
   subject?: string | null;
+}
+
+/** What an insert leaves out, which MongoDB stores as SQL does: the default, else `null`. */
+@Entity()
+class Draft {
+  @Field(f.string().id()) id?: string;
+  @Field(f.string().default('open')) status?: string;
+  @Field(f.number().nullable().default(3)) rank?: number | null;
+  @Field(f.string().nullable()) note?: string | null;
+}
+
+/** A default only SQL can compute. */
+@Entity()
+class Stamped {
+  @Field(f.string().id()) id?: string;
+  @Field(f.date().default(currentTimestamp)) at?: Date;
 }
 
 /** Two vectors, of which `$vectorSearch` can rank by only one. */
@@ -53,6 +78,25 @@ class MongodbQuerierIt extends AbstractQuerierIt<MongodbQuerier> {
 
   protected override nestedTransactionError(): string {
     return 'MongoDB has no savepoint to nest a transaction in another';
+  }
+
+  async shouldStoreWhatAnInsertLeavesOutAsSqlDoes() {
+    const id = await this.querier.insertOne(Draft, {});
+    const named = await this.querier.insertOne(Draft, { status: 'closed', rank: null, note: 'n' });
+
+    expect(await this.querier.findMany(Draft, { $sort: { status: 1 } })).toEqual([
+      { id: named, status: 'closed', rank: null, note: 'n' },
+      { id, status: 'open', rank: 3, note: null },
+    ]);
+    const keyed = await this.querier.insertOne(DefaultedKey, { code: 'defaulted' });
+    expect(await this.querier.findOneById(DefaultedKey, keyed)).toEqual({ id: 'fixed', code: 'defaulted' });
+  }
+
+  async shouldRefuseADefaultOnlySqlComputes() {
+    await expect(this.querier.insertOne(Stamped, {})).rejects.toThrow('sql() in a write is not supported on MongoDB');
+    const at = new Date(0);
+    const id = await this.querier.insertOne(Stamped, { at });
+    expect(await this.querier.findOneById(Stamped, id)).toEqual({ id, at });
   }
 
   /** The open transaction's session reaches a raw call through `db`, which then runs inside it. */
@@ -150,7 +194,7 @@ class MongodbQuerierIt extends AbstractQuerierIt<MongodbQuerier> {
     const found = await this.querier.upsertOne(Ticket, { $conflict: { id: true } }, { id });
 
     expect([inserted, found]).toEqual([id, id]);
-    expect(await this.querier.findMany(Ticket, {})).toEqual([{ id }]);
+    expect(await this.querier.findMany(Ticket, {})).toEqual([{ id, subject: null }]);
   }
 
   /** A found document given only its conflict key, under a `$where` it holds, has nothing to set: none is written. */

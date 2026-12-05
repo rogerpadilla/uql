@@ -42,7 +42,7 @@ export async function brandsReachEveryRead(querier: Querier, email: UserEmail, i
   });
   expectTypeOf(user!.id).toEqualTypeOf<UserId>();
   expectTypeOf(user!.email).toEqualTypeOf<UserEmail>();
-  expectTypeOf(user!.name).toEqualTypeOf<UserName | null | undefined>();
+  expectTypeOf(user!.name).toEqualTypeOf<UserName | null>();
   expectTypeOf(user!.slug).toEqualTypeOf<`/${string}`>();
 
   const [post] = await querier.findMany(BrandedPost, {
@@ -126,9 +126,9 @@ export class DecoratedKey {
 @Entity()
 export class DecoratedHolder {
   @Field(f.number().autoIncrement()) id?: number;
-  @Field(f.number().references(() => DecoratedKey)) keyId?: TenantId;
-  @Field(f.references(() => DecoratedKey)) derivedId?: TenantId;
-  @Field(f.column(dataColumnType).references(() => BrandedTenant)) dataId?: TenantId;
+  @Field(f.number().references(() => DecoratedKey)) keyId!: TenantId;
+  @Field(f.references(() => DecoratedKey)) derivedId!: TenantId;
+  @Field(f.column(dataColumnType).references(() => BrandedTenant)) dataId!: TenantId;
 }
 
 /** A column-level foreign key is held to a relation's rule, on the property, which is what the row holds. */
@@ -136,12 +136,12 @@ export class DecoratedHolder {
 export class DecoratedDropsBrand {
   @Field(f.number().autoIncrement()) id?: number;
   // @ts-expect-error a plain property drops the key's brand
-  @Field(f.number().references(() => DecoratedKey)) keyId?: number;
+  @Field(f.number().references(() => DecoratedKey)) keyId!: number;
   // @ts-expect-error another brand is not the key's
-  @Field(f.number().references(() => DecoratedKey)) orgId?: OrgId;
+  @Field(f.number().references(() => DecoratedKey)) orgId!: OrgId;
   // @ts-expect-error nor is another kind of value
-  @Field(f.string().references(() => DecoratedKey)) nameId?: string;
-  @Field(f.number().references(() => PlainKey)) plainId?: TenantId;
+  @Field(f.string().references(() => DecoratedKey)) nameId!: string;
+  @Field(f.number().references(() => PlainKey)) plainId!: TenantId;
   @Field(
     f
       .number()
@@ -173,7 +173,7 @@ export class LeavesReferencingKeyUnnamed {
       .id()
       .references(() => DecoratedKey),
   )
-  code?: TenantId;
+  code!: TenantId;
 }
 
 export function aDefaultIsTheColumnsOwnType() {

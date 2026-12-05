@@ -801,7 +801,7 @@ export function describeMigratorSync(engine: SqlPool[0], db: DatabaseConfig) {
       class After {
         @Field(f.number().autoIncrement()) id?: number;
         @Field(f.string().nullable()) name?: string | null;
-        @Field(f.number()) rank?: number;
+        @Field(f.number()) rank!: number;
       }
 
       await expect(new Migrator(pool, { entities: [After] }).sync({ safe: false })).rejects.toThrow(
@@ -817,7 +817,7 @@ export function describeMigratorSync(engine: SqlPool[0], db: DatabaseConfig) {
         @Field(f.number().autoIncrement()) id?: number;
         @Field(f.string().nullable()) name?: string | null;
         @Field(f.number().nullable()) rank?: number | null;
-        @Field(f.number()) score?: number;
+        @Field(f.number()) score!: number;
       }
 
       await expect(new Migrator(pool, { entities: [After] }).sync()).rejects.toThrow(
@@ -833,7 +833,7 @@ export function describeMigratorSync(engine: SqlPool[0], db: DatabaseConfig) {
       @Entity({ name: 'RequiredEmpty' })
       class After {
         @Field(f.number().autoIncrement()) id?: number;
-        @Field(f.number()) rank?: number;
+        @Field(f.number()) rank!: number;
       }
 
       await givenNoTable('RequiredEmpty');

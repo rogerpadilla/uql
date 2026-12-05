@@ -114,6 +114,14 @@ export function chainOf(node: ts.Expression): {
   return { root, methods };
 }
 
+/** Whether a column chain, `f.number()...`, holds a number: its type's method, or a `column()` naming an integer type. */
+export function isNumericColumn([type]: readonly ChainMethod[]): boolean {
+  return (
+    ['number', 'bigint'].includes(type.name) ||
+    (type.name === 'column' && /\b(?:tiny|small|medium|big)?(?:int\d?|integer|serial)\b/i.test(type.call.getText()))
+  );
+}
+
 export function hasModifier(node: ts.Node, kind: ts.ModifierSyntaxKind): boolean {
   return ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some((modifier) => modifier.kind === kind);
 }
@@ -234,6 +242,12 @@ export function decoratorsOf(node: ts.Node): readonly ts.Decorator[] {
 export function decoratorName(node: ts.Decorator): string | undefined {
   const { expression } = node;
   return identifierText(ts.isCallExpression(expression) ? expression.expression : expression);
+}
+
+/** The column `@Field(column)` declares on `member`. */
+export function fieldColumn(member: ts.PropertyDeclaration): ts.Expression | undefined {
+  const field = decoratorsOf(member).find((decorator) => decoratorName(decorator) === 'Field');
+  return field && ts.isCallExpression(field.expression) ? field.expression.arguments[0] : undefined;
 }
 
 /** The decorators declaring a field: `@Field`, and `@Id` for the key the class names. */

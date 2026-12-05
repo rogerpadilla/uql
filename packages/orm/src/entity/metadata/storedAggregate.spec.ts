@@ -8,7 +8,7 @@ import { Computed, defineView, Entity, f, Field, getMeta, ManyToMany, OneToMany,
 class Note {
   @Field(f.number().autoIncrement()) id?: number;
   @Field(f.number().nullable()) padId?: number | null;
-  @Field(f.number()) words?: number;
+  @Field(f.number()) words!: number;
   @Computed(() =>
     f
       .number()
@@ -174,8 +174,8 @@ describe('a stored aggregate', () => {
     @Entity()
     class TaggedPadTag {
       @Field(f.number().autoIncrement()) id?: number;
-      @Field(f.references(() => TaggedPad)) padId?: number;
-      @Field(f.references(() => Tag)) tagId?: number;
+      @Field(f.references(() => TaggedPad)) padId!: number;
+      @Field(f.references(() => Tag)) tagId!: number;
     }
     declared.push(TaggedPadTag);
     expect(resolving(TaggedPad)).toThrow('a many-to-many stores a plain count only');
@@ -192,8 +192,8 @@ describe('a stored aggregate', () => {
     @Entity()
     class LinkedPadTag {
       @Field(f.number().autoIncrement()) id?: number;
-      @Field(f.references(() => LinkedPad)) padId?: number;
-      @Field(f.references(() => Tag)) tagId?: number;
+      @Field(f.references(() => LinkedPad)) padId!: number;
+      @Field(f.references(() => Tag)) tagId!: number;
       @Field(
         f
           .number()
@@ -214,8 +214,8 @@ describe('a stored aggregate', () => {
     @Entity({ policies: [{ allow: {}, ops: ['read'] }] })
     class GuardedPadTag {
       @Field(f.number().autoIncrement()) id?: number;
-      @Field(f.references(() => GuardedPad)) padId?: number;
-      @Field(f.references(() => Tag)) tagId?: number;
+      @Field(f.references(() => GuardedPad)) padId!: number;
+      @Field(f.references(() => Tag)) tagId!: number;
     }
     declared.push(GuardedPadTag);
     expect(resolving(GuardedPad)).toThrow("'GuardedPadTag' has policies");

@@ -46,12 +46,14 @@ export type ColumnOptionsOf<C> = C extends Column<infer O> ? O : never;
 /** The value a column holds, `null` aside. */
 export type ColumnValueOf<C> = C extends Column<unknown, infer V> ? V : never;
 
-/** What a builder writes that lets an insert leave the column out: something fills it. */
+/** What a builder writes that lets an insert leave the column out: something fills it, `null` and uql's version included. */
 export type FilledOptions =
   | { readonly defaultValue: unknown }
   | { readonly onInsert: unknown }
   | { readonly autoIncrement: true }
-  | { readonly tenant: string };
+  | { readonly tenant: string }
+  | { readonly nullable: true }
+  | { readonly version: true };
 
 /** The `null` a column's row holds: none unless `nullable()` said so. */
 export type NullOf<O> = O extends { readonly nullable: true } ? null : never;

@@ -2,6 +2,13 @@
 
 Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [0.121.0] - 2026-12-05
+
+- **New (entity):** a nullable column is declared present, `@Field(f.string().nullable()) bio!: string | null`: an insert may still leave out any field holding `null`, and every read has it as `string | null`. A `defineEntity` row reads one so too, never `undefined`.
+- `@Field` refuses `?` on a column nothing fills (NOT NULL, no default, no generator), which an insert has to name; `npx uql-codemod` writes `!` there. On Next.js, `!` needs the Babel config on the Next.js page.
+- **New (types):** a `defineEntity` hook is typed by what its event hands it: an insert's write, an update's payload, a read's projected row. A function typed by the whole row still registers.
+- **Breaking (mongodb):** a field an insert leaves out is stored as SQL stores it, its `.default()` else `null`, so it reads the same on every engine; a key's default is its `_id`. A default only SQL computes is refused where an insert needs it.
+
 ## [0.120.2] - 2026-12-02
 
 - **New (entity):** `.stored()` on a relation's `count()` or `sum()` keeps it in a column of the parent, read, filtered, sorted and indexed like any field. Triggers on the related table keep it exact through every write, and the migration adding it fills it from the rows already there. Not on MongoDB.

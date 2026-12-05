@@ -43,7 +43,7 @@ export class CompositeBranded {
 
 export class CompositeUnbranded {
   // @ts-expect-error the brand has to name both keys
-  @Field(f.number().id()) studentId?: number;
+  @Field(f.number().id()) studentId!: number;
   // @ts-expect-error the brand has to name both keys
   @Field(f.string().id()) courseId?: string;
   @Field(f.string().nullable()) grade?: string | null;

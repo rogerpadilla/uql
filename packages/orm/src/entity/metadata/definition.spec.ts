@@ -1791,13 +1791,13 @@ it("should inherit the parent's softDelete field key and filters in a subclass",
 
 it('should inherit the fields, relations, hooks and filters of a base and its own base', () => {
   class Timestamped {
-    @Field(f.date()) createdAt?: Date;
+    @Field(f.date()) createdAt!: Date;
     @BeforeInsert() stamp(): void {}
   }
 
   @Entity({ abstract: true, filters: { mine: { where: { ownerId: 'u1' }, default: false } } })
   class Owned extends Timestamped {
-    @Field(f.string()) ownerId?: string;
+    @Field(f.string()) ownerId!: string;
     @ManyToOne(() => User, { references: (owned) => owned.ownerId }) owner?: User;
   }
 
@@ -1818,7 +1818,7 @@ it('should inherit the fields, relations, hooks and filters of a base and its ow
 it('should inherit a relation its base declares from a base of its own', () => {
   class Stamped {
     @ManyToOne(() => User, { references: (row) => row.authorId }) author?: User;
-    @Field(f.string()) authorId?: string;
+    @Field(f.string()) authorId!: string;
   }
   class Identified extends Stamped {
     @Field(f.number().autoIncrement()) id?: number;
@@ -1833,7 +1833,7 @@ it('should keep an entity base in its own table, and the child what it declares 
   @Entity({ name: 'auditable' })
   class Auditable {
     @Field(f.number().autoIncrement()) id?: number;
-    @Field(f.string()) label?: string;
+    @Field(f.string()) label!: string;
     @Field(f.boolean().nullable()) archived?: boolean | null;
   }
 
@@ -2079,7 +2079,7 @@ it('should register a child of a decorated base whose relation targets a class d
   }
   @Entity()
   class TrackedKid extends Tracked {
-    @Field(f.string()) label?: string;
+    @Field(f.string()) label!: string;
   }
   @Entity()
   class LaterOwner {

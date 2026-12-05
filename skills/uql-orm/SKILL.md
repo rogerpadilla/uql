@@ -78,10 +78,10 @@ export class Post {
   id?: number;
 
   @Field(f.string().nullable())
-  title?: string | null;
+  title!: string | null;
 
   @Field(f.references(() => User).nullable())
-  authorId?: string | null;
+  authorId!: string | null;
 
   @ManyToOne(() => User, { references: (post) => post.authorId })
   author?: User;
@@ -89,8 +89,8 @@ export class Post {
 ```
 
 - A column is a builder: `f.string()`, `f.text()`, `f.uuid()`, `f.number()`, `f.bigint()`, `f.decimal(precision?, scale?)`, `f.boolean()`, `f.date()`, `f.json(schema?)`, `f.jsonb(schema?)`, `f.vector(dimensions)`, `f.enum(values)`, `f.version()`, `f.column(type)` for any other SQL type uql names (`f.column('smallint')`, `f.column('date')` for a day with no time, `f.column('timestamptz')`), typed by its family, and `f.references(() => Target)` for a foreign key typed as the target's key. A type uql does not name is ``.columnType(sql`citext`)``. Only the methods a column's type takes exist: `.length()` is a string's, `.precision()` a number's or a date's. A builder is immutable, so `const money = f.decimal(12, 2)` is shared across fields, each chaining its own `.nullable()`.
-- A column is NOT NULL unless `.nullable()`. Declare a NOT NULL property `!` (`email!: string`), and `?` what an insert may omit: nullable columns (`title?: string | null`), `.eager(false)` and computed fields, relations, and the version uql fills. A NOT NULL field something fills (`.default()`, `.onInsert()`, a generated key) stays `!` when listed in the class's `[filledKey]?: 'id' | 'createdAt'`: inserts may omit it, reads always have it. `defineEntity` works all of this out.
-- A key the database generates is `@Field(f.number().autoIncrement()) id?: number` (`f.bigint().autoIncrement()` past 2^53). `.id()` alone generates nothing: `f.number().id()` is a key the caller supplies, and `@Field` refuses `?` on it, as on a `.references()` key. Every insert, save and upsert resolves to a defined key, so its result needs no `!`; on SQL engines one leaving out a key nothing declared fills throws before writing. MongoDB generates only ObjectIds: it fills `_id` and a text key declared `?`, and refuses a `f.number()` key left to it: declare that one a string, or give it an `.onInsert()` generator.
+- A column is NOT NULL unless `.nullable()`. Declare a NOT NULL property `!` (`email!: string`), and a nullable one `!` too (`title!: string | null`): reads always have it, and inserts may omit it, as the database fills `null`. Declare `?` what else an insert may omit: `.eager(false)` and computed fields, relations, and the version uql fills; `@Field` refuses `?` on a column nothing fills, which the insert has to name. A NOT NULL field something fills (`.default()`, `.onInsert()`, a generated key) stays `!` when listed in the class's `[filledKey]?: 'id' | 'createdAt'`: inserts may omit it, reads always have it. `defineEntity` works all of this out.
+- A key the database generates is `@Field(f.number().autoIncrement()) id?: number` (`f.bigint().autoIncrement()` past 2^53). `.id()` alone generates nothing: `f.number().id()` is a key the caller supplies, so it is `!`, as a `.references()` key is. Every insert, save and upsert resolves to a defined key, so its result needs no `!`; on SQL engines one leaving out a key nothing declared fills throws before writing. MongoDB generates only ObjectIds: it fills `_id` and a text key declared `?`, and refuses a `f.number()` key left to it: declare that one a string, or give it an `.onInsert()` generator.
 - `.default()` takes a value of the field's type, or SQL the database evaluates per row: `currentTimestamp`, `currentDate`, `currentTime`, `uuid` (not SQLite), `uuidv7` (Postgres 18+, MariaDB 11.7+), or ``sql`...` ``. A plain string is always text, `'CURRENT_TIMESTAMP'` included. A JSON column defaults to a value, `.default({})` or `.default(0)`, never its JSON text (`'{}'`, `'0'` are refused); any other string there is a JSON string.
 - `Date` is an instant, stored in UTC to the millisecond. `f.decimal()` is exact text (`price?: string | null`); `f.number().precision(10).scale(2)` opts into a rounding JS number.
 - A JSON column's property is `Json<T>`: `settings?: Json<{ theme?: string }> | null`. A plain object type reads as a relation, which `$where`, `$sort` and the update operators refuse.
@@ -145,7 +145,7 @@ export const Book = defineEntity({
 - `defineEntity` takes `name` (the table derives from it), `table`, `schema`, `extends`, `abstract`, `wire`, `readOnly` and `fields`, into which a shared set of fields spreads. Every other option is a section chained after it, each called at most once: `computed`, `indexes`, `checks`, `triggers`, `filters`, `policies`, `hooks`, then `relations` last; only `filters` and `policies` follow it, and of two reading through relations the one chained last may read them.
 - A relation is a thunk, so entities pointing at each other can sit in any order and file. A foreign key is a plain field that a `manyToOne` names as `references`, checked against the target's key type. `relations`' second callback declares aggregate fields: aggregates over a to-many, or expressions mixing them with columns.
 - A JSON column's payload is any Standard Schema (Zod, Valibot, ArkType), typed by its output. uql never runs it, so a write is not validated.
-- A hook is a function of the row and the same second argument. Behaviour is a plain function of the row (`label(author: Author)`): a row reads back as a plain object, so a method would never be there.
+- A hook is a function of what its event hands it and the same second argument: an insert's or upsert's write (a field it left out is `undefined`), an update's payload, a delete's rows, or a read's rows as its `$select` narrowed them. Behaviour is a plain function of the row (`label(author: Author)`): a row reads back as a plain object, so a method would never be there.
 
 ### Views
 
@@ -223,8 +223,8 @@ export class Invoice {
   @Field(f.number().autoIncrement()) id?: number;
   @Field(f.number().tenant()) companyId?: number;
   @Field(f.string()) ownerId!: string;
-  @Field(f.string().nullable()) status?: string | null;
-  @Field(f.date().nullable().softDelete()) deletedAt?: Date | null;
+  @Field(f.string().nullable()) status!: string | null;
+  @Field(f.date().nullable().softDelete()) deletedAt!: Date | null;
 }
 
 await withContext({ tenantId: 42, userId: 'u1' }, () => pool.findMany(Invoice, {}));

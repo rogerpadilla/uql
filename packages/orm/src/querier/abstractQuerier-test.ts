@@ -500,9 +500,8 @@ export abstract class AbstractQuerierIt<
     expect(founds).toHaveLength(2);
     expect(founds[0]).toEqual({ name: 'Het A', email: 'heta@example.com' });
     expect(founds[1].name).toBe('Het B');
-    // The missing column falls back to its database default: SQL surfaces it as null, Mongo omits
-    // the field (undefined). Either way it is nullish, never a value bleed from the sibling record.
-    expect(founds[1].email == null).toBe(true);
+    // A nullable field an insert leaves out reads `null` on every engine, never a value bleed from the sibling record.
+    expect(founds[1].email).toBeNull();
   }
 
   async shouldInsertOneAndCascadeOneToOne() {

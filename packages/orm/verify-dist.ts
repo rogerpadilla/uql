@@ -374,10 +374,19 @@ function installConsumerProject(): { checkDir: string; installed: string } {
 const LOOSE = ['--strictNullChecks', 'false', '--exactOptionalPropertyTypes', 'false'];
 
 /** What has to stay refused under both, an unused `@ts-expect-error` being an error. */
-const REFUSED = /*ts*/ `import { Entity, f, Field } from 'uql-orm';
+const REFUSED = /*ts*/ `import { Entity, f, Field, type Querier } from 'uql-orm';
 @Entity() export class SuppliedKeyOptional {
   // @ts-expect-error a key nothing fills cannot be \`?\`, which would let an insert leave it out
   @Field(f.number().id()) id?: number;
+}
+@Entity() export class Named {
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.string()) name!: string;
+  @Field(f.string().nullable()) bio!: string | null;
+}
+export async function insertNamesWhatHoldsNoNull(querier: Querier) {
+  // @ts-expect-error a field holding no \`null\` is the insert's to name
+  await querier.insertOne(Named, { bio: 'a' });
 }
 `;
 

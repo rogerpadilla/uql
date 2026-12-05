@@ -142,14 +142,14 @@ describe('policy migrations', () => {
   })
   class Ticket {
     @Field(f.number().autoIncrement()) id?: number;
-    @Field(f.string()) ownerId?: string;
+    @Field(f.string()) ownerId!: string;
     @Field(f.string().nullable()) note?: string | null;
   }
 
   @Entity({ name: 'Ticket' })
   class OpenTicket {
     @Field(f.number().autoIncrement()) id?: number;
-    @Field(f.string()) ownerId?: string;
+    @Field(f.string()) ownerId!: string;
     @Field(f.string().nullable()) note?: string | null;
   }
 
