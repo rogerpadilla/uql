@@ -2,6 +2,10 @@
 
 Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [0.121.1] - 2026-12-06
+
+- **New (types):** a JSON payload that is a union, such as one discriminated by `kind`, takes the paths of every member in `$where`, `check()`, `$sort`, `$elemMatch`, the JSON update operators and its index refs, each typed by the members holding it.
+
 ## [0.121.0] - 2026-12-05
 
 - **New (entity):** a nullable column is declared present, `@Field(f.string().nullable()) bio!: string | null`: an insert may still leave out any field holding `null`, and every read has it as `string | null`. A `defineEntity` row reads one so too, never `undefined`.

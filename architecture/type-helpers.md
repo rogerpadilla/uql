@@ -1,6 +1,6 @@
 # Type helpers
 
-The utility types in `packages/orm/src/type/utility.ts` that take a choice of design: why `Except` replaces `Omit`, and why `IsMany` is the test for an entity property holding many values.
+The utility types in `packages/orm/src/type/utility.ts` that take a choice of design: why `Except` replaces `Omit`, why `IsMany` is the test for an entity property holding many values, and how `MergedMembers` reads a union.
 
 ## `Except` over `Omit`
 
@@ -14,4 +14,8 @@ The utility types in `packages/orm/src/type/utility.ts` that take a choice of de
 
 ## `IsMany`
 
-`IsMany<V>` answers whether a property holds many values: a to-many relation, a scalar array, a vector. Every entity property test goes through it, because a hand-written check gets some part of that wrong without any error. A JSON payload's own arrays are read directly by `JsonPathMembers` and `DeepJsonKeys` in `entity.ts`. `isMany.test-d.ts` has one case per part, and each case says what it is load-bearing for.
+`IsMany<V>` answers whether a property holds many values: a to-many relation, a scalar array, a vector. Every entity property test goes through it, because a hand-written check gets some part of that wrong without any error. A JSON payload's own arrays are read directly by `DeepJsonKeys` and `MemberPathValue` in `entity.ts`, which step into them, and skipped by `MergedMembers`. `isMany.test-d.ts` has one case per part, and each case says what it is load-bearing for.
+
+## `MergedMembers`
+
+`MergedMembers<T>` reads a union's object members as one object: each key any member has, holding the union of what the members having it hold there. `keyof (A | B)` and `(A | B)[K]` keep only the keys every member shares, so a discriminated union's own keys would be lost; scalar and array members hold no keys. A JSON payload is read through it wherever a mapped type needs one key set: `$elemMatch`, `$push`, `$pull`, `$addToSet` and index refs. Dot-paths (`DeepJsonKeys`, `MemberPathValue`) build a union of strings, so they distribute over the members instead. `jsonPath.test-d.ts` pins both.

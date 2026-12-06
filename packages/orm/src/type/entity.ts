@@ -18,6 +18,7 @@ import type {
   IsMany,
   Json,
   JsonScalar,
+  MergedMembers,
   Scalar,
   Type,
   AbstractType,
@@ -177,26 +178,20 @@ type JsonFieldKey<E> = {
 
 /**
  * The dot-paths into a JSON payload: any suffix on an untyped one, none past a scalar, an array's
- * element's unless `Arrays` is false, and an object's keys five levels deep, below which any suffix is accepted.
+ * element's unless `Arrays` is false, and the keys of each member of a union five levels deep, below
+ * which any suffix is accepted.
  */
 type DeepJsonKeys<T, D extends unknown[] = [], Arrays = true> = unknown extends T
   ? string
-  : NonNullable<T> extends Scalar
+  : T extends Scalar | null | undefined
     ? never
-    : NonNullable<T> extends readonly (infer U)[]
+    : T extends readonly (infer U)[]
       ? Arrays extends true
         ? DeepJsonKeys<U, D, Arrays>
         : never
       : D['length'] extends 5
         ? string
-        : {
-            [K in keyof NonNullable<T> & string]:
-              | K
-              | `${K}.${DeepJsonKeys<NonNullable<T>[K], [...D, unknown], Arrays>}`;
-          }[keyof NonNullable<T> & string];
-
-/** The dotted paths into `T`'s nested objects, never through an array: what a dotted `$set` and `$unset` name. */
-type JsonNestedPaths<T> = Extract<DeepJsonKeys<T, [], false>, `${string}.${string}`>;
+        : { [K in keyof T & string]: K | `${K}.${DeepJsonKeys<T[K], [...D, unknown], Arrays>}` }[keyof T & string];
 
 /**
  * The dot-paths into an entity's JSON columns: `kind?: Json<{ theme: { color: string } }>` gives
@@ -208,20 +203,25 @@ export type JsonFieldPaths<E> = {
 }[JsonFieldKey<E>];
 
 /**
- * The value type inside `T` at dot-path `P`; `unknown` when unresolvable (e.g. through a
- * `Record<string, unknown>` leaf). Arrays are stepped into via their element type.
+ * The value inside `T` at dot-path `P`, stepping into arrays by their element: the union of what each
+ * member of a union holds there, or `unknown` where none does (e.g. past a `Record<string, unknown>` leaf).
  */
-type PathValue<T, P extends string> = unknown extends T
+type PathValue<T, P extends string> =
+  MemberPathValue<T, P> extends infer V ? ([V] extends [never] ? unknown : V) : never;
+
+type MemberPathValue<T, P extends string> = unknown extends T
   ? unknown
-  : NonNullable<T> extends readonly (infer U)[]
-    ? PathValue<NonNullable<U>, P>
-    : P extends `${infer K}.${infer Rest}`
-      ? K extends keyof NonNullable<T>
-        ? PathValue<NonNullable<T>[K], Rest>
-        : unknown
-      : P extends keyof NonNullable<T>
-        ? NonNullable<T>[P]
-        : unknown;
+  : T extends Scalar
+    ? never
+    : T extends readonly (infer U)[]
+      ? MemberPathValue<U, P>
+      : P extends `${infer K}.${infer Rest}`
+        ? K extends keyof T
+          ? MemberPathValue<T[K], Rest>
+          : never
+        : P extends keyof T
+          ? T[P]
+          : never;
 
 /** The value at a JSON dot-path of `E`, `unknown` where it cannot be resolved, which keeps an untyped path permissive. */
 export type JsonFieldPathValue<E, P extends string> = P extends `${infer F}.${infer Rest}`
@@ -246,17 +246,20 @@ type JsonSetFields<T> = {
   ]?: JsonSetElement<Unpacked<NonNullable<T[K]>>>;
 };
 
+/** The paths into `T` an update names, its keys and their nested objects' keys, dotted, never through an array. */
+type JsonUpdatePath<T> = DeepJsonKeys<T, [], false>;
+
 /**
  * A JSON field's update operators, applied in order on every engine, `$pull`, `$set`, `$push`, `$addToSet`,
  * `$unset`, each seeing what the one before wrote; see the JSON guide.
  * @example `{ kind: { $set: { public: 1 }, $push: { tags: 'x' }, $unset: ['private'] } }`
  */
 export type JsonUpdateOp<T = unknown> = {
-  readonly $set?: Partial<T> & { readonly [P in JsonNestedPaths<T>]?: PathValue<T, P> };
-  readonly $unset?: unknown extends T ? readonly string[] : readonly ((keyof T & string) | JsonNestedPaths<T>)[];
-  readonly $push?: JsonArrayFields<T>;
-  readonly $pull?: JsonArrayFields<T>;
-  readonly $addToSet?: JsonSetFields<T>;
+  readonly $set?: { readonly [P in JsonUpdatePath<T>]?: PathValue<T, P> };
+  readonly $unset?: readonly JsonUpdatePath<T>[];
+  readonly $push?: JsonArrayFields<MergedMembers<T>>;
+  readonly $pull?: JsonArrayFields<MergedMembers<T>>;
+  readonly $addToSet?: JsonSetFields<MergedMembers<T>>;
 };
 
 /**
@@ -950,17 +953,13 @@ interface UntypedJsonPaths {
   readonly [key: string]: JsonPathRef<UntypedJson> & UntypedJsonPaths;
 }
 
-/** The paths below one holding `V`: each key of an object, any key of an untyped payload, none past a value. */
-type JsonPathMembers<V> = unknown extends V
+/**
+ * The paths below one holding `V`: each key of any object member, holding what the members having it hold
+ * there, any key of an untyped payload, none past a value or an array.
+ */
+type JsonPathMembers<V, M = MergedMembers<V>> = unknown extends V
   ? UntypedJsonPaths
-  : V extends readonly unknown[]
-    ? unknown
-    : V extends object
-      ? {
-          readonly [K in Exclude<keyof V, RefOwnKey>]-?: JsonPathRef<NonNullable<V[K]>> &
-            JsonPathMembers<NonNullable<V[K]>>;
-        }
-      : unknown;
+  : { readonly [K in Exclude<keyof M, RefOwnKey>]-?: JsonPathRef<NonNullable<M[K]>> & JsonPathMembers<M[K]> };
 
 /** The keys a path cannot be read through: a ref's own, and `Object`'s, which every ref has. */
 type RefOwnKey = Extract<keyof ColumnRef, string> | keyof typeof Object.prototype;

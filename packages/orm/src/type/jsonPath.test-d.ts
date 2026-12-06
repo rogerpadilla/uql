@@ -3,6 +3,7 @@
  * checked against that key's type; `Json` takes any path. Relations filter by nested objects,
  * never dotted keys, as the runtime does. Type-checked by `bun run ts` only.
  */
+import { Entity, f, Field } from '../entity/index.js';
 import type { Json, Querier } from '../index.js';
 
 class Writer {
@@ -176,4 +177,87 @@ export async function nullableJsonValue() {
   const [row] = await querier.findMany(Setting, { $select: { value: true } });
   const value: JsonValue | undefined = row?.value;
   return value;
+}
+
+type Benefit =
+  | { kind: 'commissionRate'; commissionBps: number; months: number }
+  | { kind: 'percentOff'; bps: number; covers: { kind: 'seller'; sellerId: string } | { kind: 'all' } };
+
+type Note = { v: string | { charAt: boolean } };
+
+type Labels = { kind: 'none' } | { kind: 'tagged'; tags: string[] };
+
+/** A union payload takes each member's paths, typed by the members holding it. */
+@Entity({
+  checks: (promo, check) => [
+    check({
+      $or: [
+        { 'benefit.kind': 'commissionRate', 'benefit.commissionBps': { $gt: 0 } },
+        { 'benefit.bps': { $lte: 10_000 } },
+      ],
+    }),
+  ],
+  indexes: (promo, index) => [
+    index([promo.benefit.kind, { column: promo.benefit.commissionBps, type: Number }, promo.benefit.covers.sellerId]),
+  ],
+})
+export class Promotion {
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.json<Benefit>()) benefit!: Json<Benefit>;
+  @Field(f.json<Benefit[]>().nullable()) history!: Json<Benefit[]> | null;
+  @Field(f.json<Labels>().nullable()) labels!: Json<Labels> | null;
+  @Field(f.json<(string | { id: string })[]>().nullable()) mixed!: Json<(string | { id: string })[]> | null;
+  @Field(f.json<Note>().nullable()) note!: Json<Note> | null;
+}
+
+// @ts-expect-error no member of Benefit holds 'nope'
+@Entity({ checks: (unchecked, check) => [check({ 'benefit.nope': 1 })] })
+export class UncheckedPromotion extends Promotion {}
+
+// @ts-expect-error no member of covers holds 'nope'
+@Entity({ indexes: (promo, index) => [index([promo.benefit.covers.nope])] })
+export class UnindexedPromotion extends Promotion {}
+
+export async function discriminatedUnionPaths() {
+  await querier.findMany(Promotion, {
+    $where: {
+      'benefit.kind': 'percentOff',
+      'benefit.commissionBps': { $gte: 100 },
+      'benefit.months': 3,
+      'benefit.bps': { $gte: 500 },
+      'benefit.covers.kind': 'seller',
+      'benefit.covers.sellerId': { $startsWith: 's' },
+    },
+    $sort: { 'benefit.bps': -1 },
+  });
+  // @ts-expect-error no member of Benefit holds 'nope'
+  await querier.findMany(Promotion, { $where: { 'benefit.nope': 1 } });
+  // @ts-expect-error no member of covers holds 'nope'
+  await querier.findMany(Promotion, { $where: { 'benefit.covers.nope': 1 } });
+  // @ts-expect-error 'benefit.bps' holds a number
+  await querier.findMany(Promotion, { $where: { 'benefit.bps': 'x' } });
+  // @ts-expect-error 'benefit.kind' holds one of the members' kinds
+  await querier.findMany(Promotion, { $where: { 'benefit.kind': 'other' } });
+
+  await querier.updateOneById(Promotion, 1, {
+    benefit: { $set: { bps: 500, 'covers.sellerId': 's1' }, $unset: ['months', 'covers.sellerId'] },
+  });
+  // `$elemMatch` and the array operators take each member's keys too.
+  await querier.findMany(Promotion, { $where: { history: { $elemMatch: { bps: { $gte: 500 }, months: 3 } } } });
+  // @ts-expect-error no member of Benefit holds 'nope'
+  await querier.findMany(Promotion, { $where: { history: { $elemMatch: { nope: 1 } } } });
+  await querier.updateOneById(Promotion, 1, { labels: { $push: { tags: 'x' }, $addToSet: { tags: 'y' } } });
+  // @ts-expect-error tags holds strings
+  await querier.updateOneById(Promotion, 1, { labels: { $push: { tags: 1 } } });
+  // @ts-expect-error a member that is a scalar holds no key
+  await querier.findMany(Promotion, { $where: { mixed: { $elemMatch: { charAt: 1 } } } });
+  await querier.findMany(Promotion, { $where: { mixed: { $elemMatch: { id: 'a' } } } });
+  await querier.findMany(Promotion, { $where: { 'note.v.charAt': true } });
+  // @ts-expect-error a string member holds no key, so 'note.v.charAt' holds only the object member's boolean
+  await querier.findMany(Promotion, { $where: { 'note.v.charAt': () => 'x' } });
+
+  // @ts-expect-error 'covers.sellerId' holds a string
+  await querier.updateOneById(Promotion, 1, { benefit: { $set: { 'covers.sellerId': 1 } } });
+  // @ts-expect-error no member of Benefit holds 'nope'
+  await querier.updateOneById(Promotion, 1, { benefit: { $unset: ['nope'] } });
 }

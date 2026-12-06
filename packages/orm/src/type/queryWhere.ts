@@ -8,7 +8,7 @@ import type {
 } from './entity.js';
 import type { QuerySelect } from './query.js';
 import type { QuerySql, SqlFor } from './querySql.js';
-import type { AtLeastOne, ExpandScalar, IsMany, QueryComparableScalar, Scalar } from './utility.js';
+import type { AtLeastOne, ExpandScalar, IsMany, MergedMembers, QueryComparableScalar, Scalar } from './utility.js';
 import type { QueryVectorQuery } from './vector.js';
 
 /**
@@ -274,15 +274,15 @@ export type QueryWhereFieldOperatorMap<T, Sql = QuerySql> = {
 
 /**
  * Element-level conditions for `$elemMatch`. Scalar elements take an operator map for the element
- * itself (`{ tags: { $elemMatch: { $startsWith: 'ad' } } }`); object elements map each key to a
- * field comparison. An untyped element (`unknown`) accepts any keys but still requires the
+ * itself (`{ tags: { $elemMatch: { $startsWith: 'ad' } } }`); object elements map each key any of them
+ * has to a field comparison. An untyped element (`unknown`) accepts any keys but still requires the
  * object-of-conditions shape (a bare scalar is rejected).
  */
 export type QueryWhereElemMatch<U, Sql = QuerySql> = unknown extends U
   ? { [key: string]: QueryWhereFieldValue<unknown, Sql> | undefined }
   : NonNullable<U> extends Scalar
     ? QueryWhereFieldOperators<NonNullable<U>, Sql>
-    : { [K in keyof NonNullable<U>]?: QueryWhereFieldValue<NonNullable<U>[K], Sql> };
+    : { [K in keyof MergedMembers<U>]?: QueryWhereFieldValue<MergedMembers<U>[K], Sql> };
 
 /** Every operator a field condition takes, which is what a key of one is once checked. */
 export type QueryWhereFieldOp = keyof QueryWhereFieldOperatorMap<unknown>;

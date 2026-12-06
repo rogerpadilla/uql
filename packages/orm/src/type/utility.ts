@@ -88,6 +88,17 @@ export type Merge<A, B> = Except<A, keyof A & keyof B> & B;
 /** Every key any member of a union has, where `keyof` keeps only the ones they share. */
 type KeysOfUnion<T> = T extends unknown ? keyof T : never;
 
+/** A union's members holding keys: its objects, but no scalar or array. */
+type ObjectMembers<T> = Exclude<Extract<T, object>, Scalar | readonly unknown[]>;
+
+/**
+ * A union's object members read as one object: each key any of them has, holding what the members having it
+ * hold there, where `keyof` and `T[K]` keep only the keys every member shares.
+ */
+export type MergedMembers<T> = Merged<ObjectMembers<T>>;
+
+type Merged<O> = { [K in KeysOfUnion<O>]: O extends unknown ? O[K & keyof O] : never };
+
 /**
  * Exactly one key of `T` with its value; every other key is forbidden (`never`). `Pick`, not `Record`,
  * so the chosen key stays linked to `T`'s own property and renames follow it through. Distributes over a
