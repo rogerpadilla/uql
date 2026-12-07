@@ -129,3 +129,9 @@ export type Unpacked<T> = T extends readonly (infer U)[]
 
 /** Whether a property holds many values, not one. See architecture/type-helpers.md. */
 export type IsMany<V> = [NonNullable<V>] extends [readonly unknown[]] ? true : false;
+
+/** What the array members of `T` hold, where a union may hold an array in one member and something else in another. */
+export type ArrayElement<T> = Unpacked<Extract<NonNullable<T>, readonly unknown[]>>;
+
+/** Whether any member of `T` is an array, which the array operators then read. */
+export type HoldsArray<T> = [ArrayElement<T>] extends [never] ? false : true;

@@ -2,6 +2,12 @@
 
 Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [0.122.0] - 2026-12-06
+
+- A JSON path no longer steps into an array, in filters, `$sort` and index refs, where SQL matched no row: `{ 'lines.sku': 'A1' }` is a compile error, written `{ lines: { $elemMatch: { sku: 'A1' } } }`. See the upgrade guide.
+- **Fixed (types):** a JSON field over a recursive type, such as a `JsonValue` holding arrays of itself, type-checks again, where 0.121.1 failed with TS2589.
+- `$all`, `$elemMatch` and `$size` take a key holding an array in only some members of a union payload. `$push`, `$pull` and `$addToSet` refuse every key on a payload holding no array, where they took any; `JsonArrayFields` is no longer exported.
+
 ## [0.121.1] - 2026-12-06
 
 - **New (types):** a JSON payload that is a union, such as one discriminated by `kind`, takes the paths of every member in `$where`, `check()`, `$sort`, `$elemMatch`, the JSON update operators and its index refs, each typed by the members holding it.

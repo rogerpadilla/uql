@@ -8,8 +8,10 @@ import type { ColumnRef, JsonPathRef, QuerySql, SqlFor, RelationAggregate, Stora
 import type { QueryWhere, QueryWhereFields, RowSide, RowsWhere } from './queryWhere.js';
 import type { StandardSchemaV1 } from './standardSchema.js';
 import type {
+  ArrayElement,
   AtLeastOne,
   ExactlyOne,
+  HoldsArray,
   IsBranded,
   IsEqual,
   Merge,
@@ -159,69 +161,60 @@ export type ToManyRelationKey<E> = Exclude<RelationKey<E>, ToOneRelationKey<E>>;
 type UnwrapJson<T> =
   IsJson<T> extends true ? (IsEqual<T, Json> extends true ? unknown : T extends Json<infer P> ? P : never) : never;
 
-/** What a JSON column declared as `V` holds, `Json<P>` or `Json<P>[]` alike; `never` on any other column. */
-type JsonPayload<V, T = NonNullable<V>> = IsJson<T> extends true ? UnwrapJson<T> : UnwrapJson<NonNullable<Unpacked<T>>>;
+/** What a JSON column declared as `V` holds: `P` for `Json<P>`, `P[]` for `Json<P>[]`, `never` on any other column. */
+type JsonPayload<V, T = NonNullable<V>> =
+  IsJson<T> extends true ? UnwrapJson<T> : JsonList<UnwrapJson<NonNullable<Unpacked<T>>>>;
+
+/** A list of `P`, or `never` where there is no `P`. */
+type JsonList<P> = [P] extends [never] ? never : P[];
 
 /** Whether `V` is what a JSON column holds. */
 type IsJsonColumn<V> = [JsonPayload<V>] extends [never] ? false : true;
 
-/** The JSON columns of `E`. */
-type JsonColumnKey<E> = { readonly [K in keyof E]-?: IsJsonColumn<E[K]> extends true ? K : never }[Key<E>];
-
 /**
- * The JSON columns a dot-path reads into: all but one holding an array (`Json<string[]>`), which has
- * no path. `never` on an entity with none, which is most of them.
+ * The JSON columns a dot-path reads into: all but one holding an array, `Json<P[]>` or `Json<P>[]`, which
+ * `$elemMatch` reads instead. `never` on an entity with none, which is most of them.
  */
 type JsonFieldKey<E> = {
-  readonly [K in JsonColumnKey<E>]: IsMany<JsonPayload<E[K]>> extends true ? never : K;
-}[JsonColumnKey<E>];
+  readonly [K in keyof E]-?: [NonNullable<JsonPayload<E[K]>>] extends [never | readonly unknown[]] ? never : K;
+}[Key<E>];
+
+/** How many keys deep a JSON path is typed, below which any suffix is accepted, so a type holding itself ends. */
+type JsonPathDepth = 5;
 
 /**
- * The dot-paths into a JSON payload: any suffix on an untyped one, none past a scalar, an array's
- * element's unless `Arrays` is false, and the keys of each member of a union five levels deep, below
- * which any suffix is accepted.
+ * The dot-paths into a JSON payload: the keys of each member of a union, any suffix on an untyped one, and
+ * none past a scalar or an array, which a path never steps into on SQL: `$elemMatch` reads its elements.
  */
-type DeepJsonKeys<T, D extends unknown[] = [], Arrays = true> = unknown extends T
+type JsonPaths<T, D extends unknown[] = []> = unknown extends T
   ? string
-  : T extends Scalar | null | undefined
+  : T extends Scalar | null | undefined | readonly unknown[]
     ? never
-    : T extends readonly (infer U)[]
-      ? Arrays extends true
-        ? DeepJsonKeys<U, D, Arrays>
-        : never
-      : D['length'] extends 5
-        ? string
-        : { [K in keyof T & string]: K | `${K}.${DeepJsonKeys<T[K], [...D, unknown], Arrays>}` }[keyof T & string];
+    : D['length'] extends JsonPathDepth
+      ? string
+      : { [K in keyof T & string]: K | `${K}.${JsonPaths<T[K], [...D, unknown]>}` }[keyof T & string];
 
 /**
  * The dot-paths into an entity's JSON columns: `kind?: Json<{ theme: { color: string } }>` gives
- * `'kind.theme' | 'kind.theme.color'`, `items?: Json<{ id: string }>[]` gives `'items.id'`, and an
- * untyped `Json` gives `` `kind.${string}` ``.
+ * `'kind.theme' | 'kind.theme.color'`, and an untyped `Json` gives `` `kind.${string}` ``.
  */
 export type JsonFieldPaths<E> = {
-  readonly [K in JsonFieldKey<E>]: `${K & string}.${DeepJsonKeys<JsonPayload<E[K]>>}`;
+  readonly [K in JsonFieldKey<E>]: `${K & string}.${JsonPaths<JsonPayload<E[K]>>}`;
 }[JsonFieldKey<E>];
 
 /**
- * The value inside `T` at dot-path `P`, stepping into arrays by their element: the union of what each
- * member of a union holds there, or `unknown` where none does (e.g. past a `Record<string, unknown>` leaf).
+ * The value inside `T` at dot-path `P`: what the members of a union having each key hold there, or `unknown`
+ * where none does, past a `Record<string, unknown>` leaf or {@link JsonPathDepth}.
  */
-type PathValue<T, P extends string> =
-  MemberPathValue<T, P> extends infer V ? ([V] extends [never] ? unknown : V) : never;
-
-type MemberPathValue<T, P extends string> = unknown extends T
+type PathValue<T, P extends string, M = MergedMembers<T>> = unknown extends T
   ? unknown
-  : T extends Scalar
-    ? never
-    : T extends readonly (infer U)[]
-      ? MemberPathValue<U, P>
-      : P extends `${infer K}.${infer Rest}`
-        ? K extends keyof T
-          ? MemberPathValue<T[K], Rest>
-          : never
-        : P extends keyof T
-          ? T[P]
-          : never;
+  : P extends `${infer K}.${infer Rest}`
+    ? K extends keyof M
+      ? PathValue<M[K], Rest>
+      : unknown
+    : P extends keyof M
+      ? M[P]
+      : unknown;
 
 /** The value at a JSON dot-path of `E`, `unknown` where it cannot be resolved, which keeps an untyped path permissive. */
 export type JsonFieldPathValue<E, P extends string> = P extends `${infer F}.${infer Rest}`
@@ -230,24 +223,18 @@ export type JsonFieldPathValue<E, P extends string> = P extends `${infer F}.${in
     : unknown
   : unknown;
 
-/** The keys of `T` holding an array, each mapped to its element type: what `$push` and `$pull` address. */
-export type JsonArrayFields<T> = {
-  [K in keyof T as IsMany<T[K]> extends true ? K & string : never]?: Unpacked<NonNullable<T[K]>>;
+/** The keys of a payload holding an array, each mapped to its element, any key on an untyped one: what `$push` and `$pull` address. */
+type JsonArrayElements<T, M = MergedMembers<T>> = unknown extends T
+  ? { readonly [key: string]: unknown }
+  : { readonly [K in keyof M as HoldsArray<M[K]> extends true ? K : never]: ArrayElement<M[K]> };
+
+/** The keys of a payload holding an array with an element `$addToSet` takes, each mapped to that element. */
+type JsonSetElements<T, A = JsonArrayElements<T>> = {
+  readonly [K in keyof A as [JsonSetElement<A[K]>] extends [never] ? never : K]: JsonSetElement<A[K]>;
 };
 
-/** The keys of `T` holding an array with an element `$addToSet` takes, each mapped to that element. */
-type JsonSetFields<T> = {
-  [
-    K in keyof T as IsMany<T[K]> extends true
-      ? [JsonSetElement<Unpacked<NonNullable<T[K]>>>] extends [never]
-        ? never
-        : K & string
-      : never
-  ]?: JsonSetElement<Unpacked<NonNullable<T[K]>>>;
-};
-
-/** The paths into `T` an update names, its keys and their nested objects' keys, dotted, never through an array. */
-type JsonUpdatePath<T> = DeepJsonKeys<T, [], false>;
+/** An operator's map of keys, each optional, or `never` where there is none to name. */
+type JsonKeyed<M> = [keyof M] extends [never] ? never : Partial<M>;
 
 /**
  * A JSON field's update operators, applied in order on every engine, `$pull`, `$set`, `$push`, `$addToSet`,
@@ -255,11 +242,11 @@ type JsonUpdatePath<T> = DeepJsonKeys<T, [], false>;
  * @example `{ kind: { $set: { public: 1 }, $push: { tags: 'x' }, $unset: ['private'] } }`
  */
 export type JsonUpdateOp<T = unknown> = {
-  readonly $set?: { readonly [P in JsonUpdatePath<T>]?: PathValue<T, P> };
-  readonly $unset?: readonly JsonUpdatePath<T>[];
-  readonly $push?: JsonArrayFields<MergedMembers<T>>;
-  readonly $pull?: JsonArrayFields<MergedMembers<T>>;
-  readonly $addToSet?: JsonSetFields<MergedMembers<T>>;
+  readonly $set?: { readonly [P in JsonPaths<T>]?: PathValue<T, P> };
+  readonly $unset?: readonly JsonPaths<T>[];
+  readonly $push?: JsonKeyed<JsonArrayElements<T>>;
+  readonly $pull?: JsonKeyed<JsonArrayElements<T>>;
+  readonly $addToSet?: JsonKeyed<JsonSetElements<T>>;
 };
 
 /**
@@ -281,10 +268,8 @@ type JsonSetElement<T> = unknown extends T ? JsonScalar : Extract<T, JsonScalar>
  * The update operators a field takes: {@link JsonArrayUpdateOp} on a JSON array, `Json<T[]>` or `Json<T>[]`,
  * {@link JsonUpdateOp} on any other JSON field, and `never` on a field that is no JSON.
  */
-type JsonUpdateOpFor<V, T = UnwrapJson<NonNullable<V>>> = [T] extends [never]
-  ? IsJsonColumn<V> extends true
-    ? JsonArrayUpdateOp<JsonPayload<V>>
-    : never
+type JsonUpdateOpFor<V, T = JsonPayload<V>> = [T] extends [never]
+  ? never
   : IsMany<T> extends true
     ? JsonArrayUpdateOp<Unpacked<T>>
     : JsonUpdateOp<T>;

@@ -838,6 +838,7 @@ describe('foldJson of an object update', () => {
   it('refuses a path that is not one, and an $addToSet element JSON compares by more than value', () => {
     expect(() => foldJson({ $set: { 'a.$x': 1 } })).toThrow();
     expect(() => foldJson({ $push: { 'a.b': 1 } })).toThrow();
+    // @ts-expect-error the types refuse a document element too
     expect(() => foldJson({ $addToSet: { tags: { id: 1 } } })).toThrow(
       "$addToSet on 'tags' takes a string, a finite number or a boolean",
     );

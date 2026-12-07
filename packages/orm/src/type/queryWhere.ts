@@ -8,7 +8,15 @@ import type {
 } from './entity.js';
 import type { QuerySelect } from './query.js';
 import type { QuerySql, SqlFor } from './querySql.js';
-import type { AtLeastOne, ExpandScalar, IsMany, MergedMembers, QueryComparableScalar, Scalar } from './utility.js';
+import type {
+  ArrayElement,
+  AtLeastOne,
+  ExpandScalar,
+  HoldsArray,
+  MergedMembers,
+  QueryComparableScalar,
+  Scalar,
+} from './utility.js';
 import type { QueryVectorQuery } from './vector.js';
 
 /**
@@ -248,8 +256,8 @@ export type QueryWhereFieldOperatorMap<T, Sql = QuerySql> = {
    */
   $all?: unknown extends T
     ? readonly unknown[]
-    : NonNullable<T> extends readonly (infer U)[]
-      ? readonly ExpandScalar<U>[]
+    : HoldsArray<T> extends true
+      ? readonly ExpandScalar<ArrayElement<T>>[]
       : never;
   /** whether an array has the given length, or one in range: `{ roles: { $size: { $gte: 2 } } }`. */
   $size?: number | QuerySizeComparisonOps;
@@ -261,8 +269,8 @@ export type QueryWhereFieldOperatorMap<T, Sql = QuerySql> = {
    */
   $elemMatch?: unknown extends T
     ? QueryWhereElemMatch<unknown, Sql>
-    : NonNullable<T> extends readonly (infer U)[]
-      ? QueryWhereElemMatch<U, Sql>
+    : HoldsArray<T> extends true
+      ? QueryWhereElemMatch<ArrayElement<T>, Sql>
       : never;
   /**
    * whether a vector is within a given distance of the query vector. `$sort` ranks by distance;
@@ -346,7 +354,7 @@ type QueryAllowedOp<T> =
   | ([NonNullable<T>] extends [QueryComparableScalar] ? QueryOrderedOp : never)
   | ([NonNullable<T>] extends [string] ? QueryStringOp : never)
   | ([NonNullable<T>] extends [readonly number[] | Uint8Array] ? QueryVectorOp : never)
-  | (IsMany<T> extends true ? QueryArrayOp : never);
+  | (HoldsArray<T> extends true ? QueryArrayOp : never);
 
 /**
  * The operators a field of type `T` takes. `unknown`, and a column typed as every scalar at once (a
@@ -372,7 +380,7 @@ type IsUntypedColumn<T> = [Scalar] extends [NonNullable<T>] ? true : false;
 export type QueryWhereFieldValue<T, Sql = QuerySql> =
   | T
   | (undefined extends T ? null : never)
-  | (IsMany<T> extends true ? never : readonly T[])
+  | (HoldsArray<T> extends true ? never : readonly T[])
   | QueryWhereFieldOperators<T, Sql>
   | SqlFor<Sql, T>;
 

@@ -47,22 +47,21 @@ export async function jsonDotPathSafety() {
   await querier.findMany(Post, { $where: { 'data.list': { $all: [1, 'x'] } } });
   await querier.findMany(Post, { $where: { 'data.list': { $elemMatch: { anyKey: { $gt: 1 } } } } });
 
-  // A column holding a list of documents paths through its element type, each path typed by the
-  // element's own key.
+  // A column holding a list of documents is read by `$elemMatch`, each key typed by the element's: a path
+  // never steps into an array, which SQL would read as NULL.
   await querier.findMany(Post, {
-    $where: {
-      'items.id': { $startsWith: 'a' },
-      'items.count': { $gte: 2 },
-      'items.tags': { $size: 3 },
-    },
-    $sort: { 'items.count': 1 },
+    $where: { items: { $elemMatch: { id: { $startsWith: 'a' }, count: { $gte: 2 }, tags: { $size: 3 } } } },
   });
-  // @ts-expect-error 'items.id' holds a string, not a number
-  await querier.findMany(Post, { $where: { 'items.id': 7 } });
-  // @ts-expect-error $startsWith (string-only) is not applicable to a number-typed path
-  await querier.findMany(Post, { $where: { 'items.count': { $startsWith: 'a' } } });
+  // @ts-expect-error a path never steps into an array
+  await querier.findMany(Post, { $where: { 'items.id': 'a' } });
+  // @ts-expect-error nor sorts through one
+  await querier.findMany(Post, { $sort: { 'items.count': 1 } });
+  // @ts-expect-error nor through an array a document holds
+  await querier.findMany(Post, { $where: { 'kind.items.id': 'a' } });
+  // @ts-expect-error 'id' holds a string, not a number
+  await querier.findMany(Post, { $where: { items: { $elemMatch: { id: 7 } } } });
   // @ts-expect-error 'nope' is not a key of Post.items' element
-  await querier.findMany(Post, { $where: { 'items.nope': 1 } });
+  await querier.findMany(Post, { $where: { items: { $elemMatch: { nope: 1 } } } });
 
   // @ts-expect-error an array of Json has no keys to $set
   await querier.updateOneById(Post, 1, { items: { $set: { id: 'a' } } });
@@ -179,11 +178,35 @@ export async function nullableJsonValue() {
   return value;
 }
 
+type JsonObject = { [key: string]: JsonValue };
+
+class Sheet {
+  id?: number;
+  body?: Json<JsonObject>;
+}
+
+/** A recursive JSON value takes any path, each holding a JSON value. */
+export async function recursiveJsonValue() {
+  await querier.findMany(Sheet, {
+    $select: { body: true },
+    $where: { 'body.a.b': 'x', 'body.c': { $elemMatch: { d: 1 } } },
+    $sort: { 'body.a': 1 },
+  });
+  await querier.findMany(Setting, { $where: { 'value.c': { $gt: 1 } } });
+  await querier.aggregate(Sheet, { $group: { body: true }, $select: { count: { $count: '*' } } });
+  await querier.deleteMany(Sheet, { $where: { 'body.a': null } });
+  await querier.updateOneById(Sheet, 1, { body: { $set: { 'a.b': [1, 'x'] }, $unset: ['c.d'], $push: { e: 1 } } });
+  // @ts-expect-error a JSON value is no Date
+  await querier.findMany(Sheet, { $where: { 'body.a': new Date() } });
+}
+
 type Benefit =
   | { kind: 'commissionRate'; commissionBps: number; months: number }
   | { kind: 'percentOff'; bps: number; covers: { kind: 'seller'; sellerId: string } | { kind: 'all' } };
 
 type Note = { v: string | { charAt: boolean } };
+
+type Shelf = { kind: 'list'; items: string[] } | { kind: 'one'; items: { id: string } };
 
 type Labels = { kind: 'none' } | { kind: 'tagged'; tags: string[] };
 
@@ -208,6 +231,7 @@ export class Promotion {
   @Field(f.json<Labels>().nullable()) labels!: Json<Labels> | null;
   @Field(f.json<(string | { id: string })[]>().nullable()) mixed!: Json<(string | { id: string })[]> | null;
   @Field(f.json<Note>().nullable()) note!: Json<Note> | null;
+  @Field(f.json<Shelf>().nullable()) shelf!: Json<Shelf> | null;
 }
 
 // @ts-expect-error no member of Benefit holds 'nope'
@@ -252,6 +276,14 @@ export async function discriminatedUnionPaths() {
   // @ts-expect-error a member that is a scalar holds no key
   await querier.findMany(Promotion, { $where: { mixed: { $elemMatch: { charAt: 1 } } } });
   await querier.findMany(Promotion, { $where: { mixed: { $elemMatch: { id: 'a' } } } });
+  // A key holding an array in one member reads its elements, whatever another member holds there.
+  await querier.findMany(Promotion, {
+    $where: { 'shelf.items': { $all: ['a'], $elemMatch: { $startsWith: 'a' } }, 'shelf.items.id': 'b' },
+  });
+  // @ts-expect-error its elements are strings
+  await querier.findMany(Promotion, { $where: { 'shelf.items': { $all: [1] } } });
+  // @ts-expect-error a payload holding no array has nothing to push to
+  await querier.updateOneById(Promotion, 1, { benefit: { $push: { kind: 'x' } } });
   await querier.findMany(Promotion, { $where: { 'note.v.charAt': true } });
   // @ts-expect-error a string member holds no key, so 'note.v.charAt' holds only the object member's boolean
   await querier.findMany(Promotion, { $where: { 'note.v.charAt': () => 'x' } });
