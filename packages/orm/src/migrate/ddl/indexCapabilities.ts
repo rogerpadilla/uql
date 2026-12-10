@@ -44,12 +44,12 @@ const CRDB_INDEX_FEATURES: readonly IndexFeature[] = ['expression', 'partial', '
 
 /** Each engine's {@link IndexCapabilities}, total over the engines. */
 export const INDEX_CAPABILITIES: Readonly<Record<DialectName, IndexCapabilities>> = {
-  /** Postgres 18's `pg_am`, with pgvector's two, and `fulltext`, which builds a `gin` one. */
+  /** Postgres 18's `pg_am`, with pgvector's two, ParadeDB's search index, and `fulltext`, which builds a `gin` one. */
   postgres: {
     types: new Map([
       ...typesWith(['btree'], [...PG_INDEX_FEATURES, 'include', 'nullsOrder']),
       ...typesWith(['gist'], [...PG_INDEX_FEATURES, 'include']),
-      ...typesWith(['hash', 'gin', 'brin', 'hnsw', 'ivfflat', 'fulltext'], PG_INDEX_FEATURES),
+      ...typesWith(['hash', 'gin', 'brin', 'hnsw', 'ivfflat', 'fulltext', 'paradedb'], PG_INDEX_FEATURES),
     ]),
     keywords: NONE,
     hints: NONE,

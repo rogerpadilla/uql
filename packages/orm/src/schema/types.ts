@@ -122,6 +122,7 @@ export const INDEX_TYPES = [
   'ivfflat',
   'vector',
   'vectorSearch',
+  'paradedb',
 ] as const;
 
 export type IndexType = (typeof INDEX_TYPES)[number];

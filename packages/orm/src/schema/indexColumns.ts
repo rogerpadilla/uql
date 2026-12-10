@@ -18,6 +18,7 @@ const ANSWERS_LOOKUP: Readonly<Record<IndexType, boolean>> = {
   ivfflat: false,
   vector: false,
   vectorSearch: false,
+  paradedb: false,
 };
 
 /**

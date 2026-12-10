@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { CockroachDialect } from '../../cockroachdb/cockroachDialect.js';
+import { defineEntity, f } from '../../entity/index.js';
 import { PostgresDialect } from '../../postgres/postgresDialect.js';
 import { SqlExpression } from '../../schema/sqlExpression.js';
 import { sqlTypeOf } from '../../test/index.js';
+import { sql } from '../../util/sql.js';
 import { tableDdlFor } from '../ddl/index.js';
 import { reverseDiff } from '../schemaChange.js';
 import { SqlSchemaGenerator } from '../schemaGenerator.js';
@@ -118,5 +120,83 @@ describe('PostgresSchemaGenerator Specifics', () => {
       'ALTER TABLE "users" ALTER COLUMN "rank" TYPE INTEGER USING "rank"::INTEGER;',
       'ALTER TABLE "users" ALTER COLUMN "rank" SET NOT NULL;',
     ]);
+  });
+});
+
+/** ParadeDB's search index: its tokenized fields as `sql` casts, its plain columns and vector beside them, on the rows a search reads. */
+const ListingStyle = defineEntity({
+  name: 'listing_style',
+  fields: {
+    id: f.uuid(),
+    title: f.text(),
+    description: f.text().nullable(),
+    attributes: f.jsonb(),
+    in_stock: f.jsonb(),
+    category_slug: f.string(),
+    condition: f.string(),
+    city_code: f.string(),
+    price_amount: f.number(),
+    discount_until: f.column('timestamptz').nullable(),
+    listed_at: f.column('timestamptz'),
+    turn: f.number(),
+    free_shipping: f.boolean(),
+    lead: f.boolean(),
+    embedding: f.vector(3).nullable(),
+    standing: f.string(),
+    listed: f.boolean(),
+  },
+}).indexes((style, index) => {
+  const spanish = sql`'stemmer=spanish', 'ascii_folding=true'`;
+  const words = sql`::pdb.simple(${spanish}, 'stopwords_language=spanish', 'pnorms=true')`;
+  const facet = sql`::pdb.literal_normalized('columnar=true')`;
+  return [
+    index(
+      [
+        sql`${style.title}${words}`,
+        sql`${style.title}::pdb.edge_ngram('min=2', 'max=20', 'ascii_folding=true', 'lowercase=true', 'alias=title_prefix')`,
+        sql`${style.description}${words}`,
+        sql`(JSONB_PATH_QUERY_ARRAY(${style.attributes}, 'strict $.** ? (@.type() == "string" || @.type() == "number")')::TEXT)::pdb.simple(${spanish}, 'alias=attributes_text', 'pnorms=true')`,
+        sql`${style.attributes}${facet}`,
+        sql`${style.in_stock}${facet}`,
+        sql`${style.category_slug}${facet}`,
+        sql`${style.condition}${facet}`,
+        sql`${style.city_code}${facet}`,
+        style.price_amount,
+        style.discount_until,
+        style.listed_at,
+        style.turn,
+        style.id,
+        style.free_shipping,
+        style.lead,
+        { column: style.embedding, opsClass: 'vector_cosine_ops' },
+      ],
+      { name: 'listing_style__search_idx', type: 'paradedb', where: { standing: 'active', listed: true } },
+    ),
+  ];
+});
+
+describe('ParadeDB search index', () => {
+  it('should build it as ParadeDB takes it, each tokenizer cast an expression of its own', () => {
+    expect(new SqlSchemaGenerator(new PostgresDialect()).generateCreateSchema([ListingStyle])).toContain(
+      `CREATE INDEX "listing_style__search_idx" ON "listing_style" USING paradedb (` +
+        `("title"::pdb.simple('stemmer=spanish', 'ascii_folding=true', 'stopwords_language=spanish', 'pnorms=true')), ` +
+        `("title"::pdb.edge_ngram('min=2', 'max=20', 'ascii_folding=true', 'lowercase=true', 'alias=title_prefix')), ` +
+        `("description"::pdb.simple('stemmer=spanish', 'ascii_folding=true', 'stopwords_language=spanish', 'pnorms=true')), ` +
+        `((JSONB_PATH_QUERY_ARRAY("attributes", 'strict $.** ? (@.type() == "string" || @.type() == "number")')::TEXT)::pdb.simple('stemmer=spanish', 'ascii_folding=true', 'alias=attributes_text', 'pnorms=true')), ` +
+        `("attributes"::pdb.literal_normalized('columnar=true')), ` +
+        `("in_stock"::pdb.literal_normalized('columnar=true')), ` +
+        `("category_slug"::pdb.literal_normalized('columnar=true')), ` +
+        `("condition"::pdb.literal_normalized('columnar=true')), ` +
+        `("city_code"::pdb.literal_normalized('columnar=true')), ` +
+        `"price_amount", "discount_until", "listed_at", "turn", "id", "free_shipping", "lead", ` +
+        `"embedding" vector_cosine_ops` +
+        `) WHERE "standing" = 'active' AND "listed" = true;`,
+    );
+  });
+
+  it('should refuse it on CockroachDB, which has no ParadeDB', () => {
+    expect(() => new SqlSchemaGenerator(new CockroachDialect()).generateCreateSchema([ListingStyle])).toThrow(
+      'CockroachDB has no paradedb index (index "listing_style__search_idx")',
+    );
   });
 });

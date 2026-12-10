@@ -182,6 +182,51 @@ describe('indexChanges', () => {
     });
   });
 
+  /**
+   * A ParadeDB index as its entity writes it, and as Postgres's catalogue reprints it: each cast's column unquoted
+   * and wrapped, a `jsonpath` cast added, the predicate's literals typed. None of that reprint is compared - an index
+   * with an expression entry pairs by name and skips its expressions and predicate text - so this holds only that the
+   * reprinted index is kept as is, and one whose type changed is rebuilt.
+   */
+  it('should leave a ParadeDB index the catalogue reprints as it is, and rebuild one whose type changed', () => {
+    const facets = new Set(['order', 'nulls', 'opsClass', 'accessMethod', 'include', 'distance'] as const);
+    const holdingSearch = (indexes: IndexNode[]) => ({ name: 'users', indexes, indexFacets: facets });
+    const declared = {
+      name: 'users__search_idx',
+      table,
+      type: 'paradedb' as const,
+      entries: [
+        { expression: `"title"::pdb.simple('stemmer=spanish')` },
+        {
+          expression: `(JSONB_PATH_QUERY_ARRAY("attributes", 'strict $.**')::TEXT)::pdb.simple('alias=attributes_text')`,
+        },
+        { column: 'listed_at' },
+        { column: 'embedding', opsClass: 'vector_cosine_ops' },
+      ],
+      unique: false,
+      where: `"standing" = 'active' AND "listed" = true`,
+    };
+    const reprinted = {
+      ...declared,
+      entries: [
+        { expression: `(title::pdb.simple('stemmer=spanish'))`, order: 'asc' as const, nulls: 'last' as const },
+        {
+          expression: `(jsonb_path_query_array(attributes, 'strict $.**'::jsonpath)::text::pdb.simple('alias=attributes_text'))`,
+          order: 'asc' as const,
+          nulls: 'last' as const,
+        },
+        { column: 'listed_at', order: 'asc' as const, nulls: 'last' as const },
+        { column: 'embedding', order: 'asc' as const, nulls: 'last' as const, opsClass: 'vector_cosine_ops' },
+      ],
+      where: `((standing = 'active'::text) AND (listed = true))`,
+    };
+
+    expect(indexChanges([declared], holdingSearch([reprinted]))).toEqual({ changes: [], kept: [] });
+    expect(indexChanges([declared], holdingSearch([{ ...reprinted, type: 'gin' }])).changes).toEqual([
+      { from: { ...reprinted, type: 'gin' }, to: declared, description: 'type: gin -> paradedb' },
+    ]);
+  });
+
   it('should keep an index uql did not name, which may have been made outside it', () => {
     const current = [emailIndex('users__email_idx'), emailIndex('hand_made')];
 
