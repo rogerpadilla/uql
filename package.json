@@ -37,7 +37,7 @@
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
     "publint": "^0.3.25",
-    "rimraf": "6.1.4",
+    "rimraf": "6.1.5",
     "supertest": "^7.3.2",
     "temporal-polyfill": "^1.0.9",
     "typescript": "^7.0.2",
