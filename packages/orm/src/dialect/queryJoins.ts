@@ -1,4 +1,5 @@
 import { getMeta, relationOf } from '../entity/index.js';
+import { codecOf } from '../entity/metadata/definition.js';
 import type {
   EntityMeta,
   FieldMeta,
@@ -12,7 +13,7 @@ import type {
   RelationQuery,
   AbstractType,
 } from '../type/index.js';
-import { aggregatedColumn } from '../util/field.util.js';
+import { aggregatedColumn, keepsColumn } from '../util/field.util.js';
 import {
   getKeys,
   getRelationRequestSummary,
@@ -26,6 +27,7 @@ import {
   parseSortByCount,
 } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
+import type { FieldCodec } from '../util/valueCodec.js';
 
 /**
  * One relation a statement joins, keyed by the alias its columns are addressed by (`tax`,
@@ -151,6 +153,32 @@ export function aggregateColumnField<E>(
   }
   const { key, join } = groupPathField(joins, entry.path);
   return join ? { field: join.meta.fields[key], join } : { field: meta.fields[key] };
+}
+
+/** Each aggregate column reading back as a value type, by its alias. */
+export function aggregateCodecs<E>(
+  meta: EntityMeta<E>,
+  joins: QueryJoins,
+  entries: readonly ParsedGroupEntry<E>[],
+): Map<string, FieldCodec> {
+  return new Map(
+    entries.flatMap((entry): [string, FieldCodec][] => {
+      const codec = aggregateCodecOf(meta, joins, entry);
+      return codec ? [[entry.alias, codec]] : [];
+    }),
+  );
+}
+
+/** The value type an aggregate's column reads back as: a group key's or a `$min`/`$max`'s, none for what widens. */
+function aggregateCodecOf<E>(
+  meta: EntityMeta<E>,
+  joins: QueryJoins,
+  entry: ParsedGroupEntry<E>,
+): FieldCodec | undefined {
+  if (entry.kind === 'fn' && !keepsColumn(entry.op)) {
+    return undefined;
+  }
+  return codecOf(aggregateColumnField(meta, joins, entry)?.field);
 }
 
 /**

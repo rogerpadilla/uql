@@ -1,4 +1,5 @@
 import type { EnumValues, ForeignKeyAction, IndexType } from '../schema/types.js';
+import type { ValueType } from './column.js';
 import type { ViewAggregate, ViewFind } from './definedView.js';
 import type { SqlDialectName } from './dialect.js';
 import type { PolicyMeta, PolicySection } from './policy.js';
@@ -399,7 +400,7 @@ export type NumericColumnType = ColumnTypeOf<'numeric'>;
 export type StringColumnType = ColumnTypeOf<'string'>;
 type DateColumnType = ColumnTypeOf<'date'>;
 
-/** A date column holding a time of day, which names no day: every driver reads it back as text, never a `Date`. */
+/** A date column holding a time of day, which names no day: every engine reads it back as text, never a `Date`. */
 type TimeColumnType = 'time';
 
 /** A numeric column holding an exact decimal, read as its text: a JS number would round it. */
@@ -456,6 +457,12 @@ export type FieldOptions<V = unknown> = {
   readonly enum?: EnumValues;
   /** A JSON column's payload as a Standard Schema, `f.json(schema)`, typed by its output and never read at run time. */
   readonly schema?: StandardSchemaV1;
+  /**
+   * The value type a string, numeric or date column reads and writes as, `f.column('date').of(Temporal.PlainDate)`:
+   * its codec (`codecOf`) converts each value to the column's own JS value at every edge. The row holds what the
+   * type's `from` answers.
+   */
+  readonly of?: ValueType;
   /**
    * An expression the database computes, never written: spliced into each read, or with `stored` a generated
    * column, `.as(sql`${user.first} || ' ' || ${user.last}`)`. A relation aggregate, `user.resources.count()`,

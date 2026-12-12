@@ -11,6 +11,18 @@ export function decodeWideNumber(value: string | bigint): number | string {
   return Math.abs(decoded) <= Number.MAX_SAFE_INTEGER ? decoded : String(value);
 }
 
+/** The `bigint` an integer's text or number spells, `undefined` for what spells none: blank text, a fraction, words. */
+export function parseBigInt(value: string | number): bigint | undefined {
+  if (typeof value === 'string' && !value.trim()) {
+    return undefined;
+  }
+  try {
+    return BigInt(value);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * {@link decodeWideNumber} over every `bigint` cell of a row, an array's elements included, for the
  * drivers that hand a BIGINT back as one (`bun:sql`, `mariadb`, and every SQLite driver but D1). In

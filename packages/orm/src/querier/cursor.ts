@@ -1,3 +1,4 @@
+import { fieldCodecOf } from '../entity/metadata/definition.js';
 import type { EntityMeta, FieldKey } from '../type/index.js';
 import { entityName, getKeys, isRecord } from '../util/object.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
@@ -53,6 +54,11 @@ export function readCursor<E>(
 function encodeValue<E>(meta: EntityMeta<E>, key: FieldKey<E>, value: unknown): unknown {
   if (value === undefined || value === null) {
     return null;
+  }
+  // A value-typed key carries the column's own value, as the `$where` it becomes compares it.
+  const codec = fieldCodecOf(meta, meta.fields[key]);
+  if (codec) {
+    value = codec.to(value);
   }
   if (value instanceof Date) {
     return { d: value.toISOString() };

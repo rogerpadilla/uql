@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SelectTerm } from '../dialect/abstractSqlDialect.js';
+import { DECODERS } from '../dialect/hydrateColumn.js';
 import type { Except, RawRow } from '../type/index.js';
 import { rowReader } from './rowReader.js';
 
@@ -43,7 +44,7 @@ describe('rowReader', () => {
   });
 
   it("should read a to-many's rows by their own terms, from JSON text or an array alike", () => {
-    const projection = terms('id', { key: 'children', rows: terms({ key: 'payload', kind: 'json' }) });
+    const projection = terms('id', { key: 'children', rows: terms({ key: 'payload', decode: DECODERS.json }) });
 
     expect(read(projection, { id: 1, children: '[{"payload":"{\\"a\\":1}"}]' })).toEqual({
       id: 1,
@@ -56,7 +57,10 @@ describe('rowReader', () => {
   });
 
   it('should decode a value by its path, under a joined row and a tally alike', () => {
-    const projection = terms({ key: 'company.active', kind: 'boolean' }, { key: '_count.users', kind: 'number' });
+    const projection = terms(
+      { key: 'company.active', decode: DECODERS.boolean },
+      { key: '_count.users', decode: DECODERS.number },
+    );
 
     expect(read(projection, { 'company.active': 1, '_count.users': '3' })).toEqual({
       company: { active: true },
@@ -65,12 +69,12 @@ describe('rowReader', () => {
   });
 
   it("should decode a `*`'s fields by key, the columns it reads not being named", () => {
-    const projection: SelectTerm[] = [{ sql: '*', bare: true, kinds: [['active', 'boolean']] }];
+    const projection: SelectTerm[] = [{ sql: '*', bare: true, decodes: [['active', DECODERS.boolean]] }];
 
     expect(read(projection, { id: 1, active: 0 })).toEqual({ id: 1, active: false });
   });
 
   it('should leave a null alone rather than decode it', () => {
-    expect(read(terms({ key: 'active', kind: 'boolean' }), { active: null })).toEqual({ active: null });
+    expect(read(terms({ key: 'active', decode: DECODERS.boolean }), { active: null })).toEqual({ active: null });
   });
 });

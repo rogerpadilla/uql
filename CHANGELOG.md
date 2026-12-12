@@ -2,6 +2,12 @@
 
 Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [1.0.0] - 2026-12-12
+
+- uql is stable: from 1.0 a change that breaks code written from the docs takes a major version.
+- **New (entity):** `.of(Type)` reads and writes a string, numeric or date column as a value type: `f.column('date').of(Temporal.PlainDate)`, `f.date().of(Temporal.Instant)`, `f.decimal(12, 2).of(Money)`, any class whose static `from(text)` reads what its `toJSON()` prints. Rows hold the type on every engine and over HTTP; filters, `$having`, `$min`/`$max`, cursors and defaults take it, and a value its column cannot hold, such as a `PlainDateTime` in a timestamp, is refused at the write.
+- **Fixed (mssql):** `findManyStream` reads a `BIGINT`, a `UNIQUEIDENTIFIER` and a `TIME` as every other read does, and a `TIME` reads back as text, as on every other engine, where it was a `Date`.
+
 ## [0.122.1] - 2026-12-10
 
 - **New (migrate):** `type: 'paradedb'` declares a ParadeDB BM25 search index on PostgreSQL, its tokenizer casts written as `sql` entries, which migrations create, rebuild and drop like any other index.

@@ -130,6 +130,24 @@ describe('MsSqlQuerier', () => {
     expect(rows).toEqual([{ id: 1 }, { id: 2 }]);
   });
 
+  /** A streamed row reads as a plain read's: each column by the type its recordset reports before the rows. */
+  it('should decode the types the driver mistranslates in a streamed row too', async () => {
+    await querier.all`SELECT 1`;
+    const type = (name: string) => Object.defineProperty(() => 0, 'name', { value: name });
+    request.query.mockImplementation(async () => {
+      request.emit('recordset', { id: { type: type('BigInt') }, opens: { type: type('Time') } });
+      request.emit('row', { id: '9', opens: new Date('1970-01-01T09:30:15.000Z') });
+      request.emit('done', {});
+    });
+
+    const rows = [];
+    for await (const row of querier.internalStream('SELECT * FROM "Opening"')) {
+      rows.push(row);
+    }
+
+    expect(rows).toEqual([{ id: 9, opens: '09:30:15' }]);
+  });
+
   /** Without it a slow loop holds every row the server sends, which is `all()` with extra steps. */
   it('should pause the request while the loop is behind', async () => {
     await querier.all`SELECT 1`;

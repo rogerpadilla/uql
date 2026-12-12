@@ -3,11 +3,11 @@ import { AbstractPoolQuerier } from '../querier/abstractPoolQuerier.js';
 import type { IsolationLevel, RawRow, TransactionOptions } from '../type/index.js';
 import { noop } from '../util/object.util.js';
 import type { SqlExecution } from '../util/sql.util.js';
-import { decodeWireTypes } from './mssqlWireTypes.js';
+import { type ColumnTypes, decodeWireTypes, type WireRowDecoder, wireRowDecoder } from './mssqlWireTypes.js';
 
 /** What `tedious` hands back for one statement, whichever shape it took. */
 type MsSqlResult = {
-  recordset?: RawRow[] & { columns?: Record<string, { type: unknown }> };
+  recordset?: RawRow[] & { columns?: ColumnTypes };
   rowsAffected: number[];
 };
 
@@ -23,6 +23,7 @@ type MsSqlRequest = {
   input(name: string, type: typeof mssql.DateTime2, value: unknown): unknown;
   query(command: string): Promise<MsSqlResult>;
   toReadableStream(): MsSqlRowStream;
+  on(event: 'recordset', listener: (columns: ColumnTypes) => void): unknown;
   cancel(): unknown;
 };
 
@@ -74,17 +75,23 @@ export class MsSqlQuerier extends AbstractPoolQuerier<MsSqlConnection, MsSqlTran
 
   /**
    * The driver's own stream over the request, which pauses the request while the loop is behind, so
-   * rows arrive only as fast as they are read. A failure the driver reports through the promise alone
-   * would leave the loop waiting for rows, so it ends the stream instead.
+   * rows arrive only as fast as they are read, each decoded by the column types its recordset reports first.
+   * A failure the driver reports through the promise alone would leave the loop waiting, so it ends the stream.
    */
   override async *internalStream(query: string, values?: unknown[]) {
     const request = this.#request(values);
     const rows = request.toReadableStream();
+    let decode: WireRowDecoder | undefined;
+    request.on('recordset', (columns) => {
+      decode = wireRowDecoder(columns);
+    });
     const completed = request.query(query).catch((err: unknown) => {
       rows.destroy(err);
     });
     try {
-      yield* rows;
+      for await (const row of rows) {
+        yield decode ? decode(row) : row;
+      }
     } finally {
       // The cancel reports itself as an error on the stream, and the loop that would hear it is gone.
       rows.on('error', noop);

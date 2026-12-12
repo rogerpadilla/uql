@@ -137,6 +137,11 @@ export const AGGREGATE_OPS = {
   $max: { answers: 'column', overNoRows: null, storable: false },
 } as const satisfies Readonly<Record<RelationAggregateOp, AggregateSemantics>>;
 
+/** Whether an aggregate answers as the column it reads, a `$min`/`$max`, so keeps its value type; a total widens past it. */
+export function keepsColumn(op: RelationAggregateOp): boolean {
+  return AGGREGATE_OPS[op].answers === 'column';
+}
+
 /** The column an aggregate answers as, kept or totalled, or `undefined` where it answers as itself. */
 export function aggregatedColumn(op: RelationAggregateOp, key: string | undefined): string | undefined {
   return typeof AGGREGATE_OPS[op].answers === 'string' ? key : undefined;

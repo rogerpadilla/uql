@@ -34,6 +34,7 @@ import {
   type Spec,
   Tax,
   TaxCategory,
+  TypedRow,
   User,
   VectorChunk,
   VectorDoc,
@@ -1525,6 +1526,17 @@ class MongoDialectSpec implements Spec {
         }),
       ),
     );
+  }
+
+  /** A bigint operand keeps `$isNumber`'s width tolerance in an aggregate's ordering, not an exact BSON type. */
+  shouldKeepBigintOrderingWidthTolerantInAnAggregateFilter() {
+    const [stage] = this.dialect.buildAggregateStages(TypedRow, {
+      $select: { n: { $count: '*', $where: { wide: { $gt: 0n } } } },
+    });
+    // `$isNumber` matches a numeric of any width (an int or double held in a BIGINT column), where a strict
+    // `$type` equality would demand `long` and silently drop those rows.
+    const test = { $and: [{ $isNumber: '$wide' }, { $gt: ['$wide', { $literal: 0n }] }] };
+    expect(stage).toEqual({ $group: { _id: null, n: { $sum: { $cond: [test, 1, 0] } } } });
   }
 
   /** An aggregate's own `$where` refuses by name what an expression cannot read. */

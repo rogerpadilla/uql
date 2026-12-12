@@ -203,15 +203,16 @@ const BUDGETS: Record<string, number> = {
   // The root is decorators, the column builders, types and helpers: no querier or dialect is reachable from it.
   // `defineView` derives a view's columns off its query (`viewColumns.ts`), which only it reaches; `tenant()` refuses a non-ref key.
   // A stored aggregate is typed and refused as its entity resolves (`storedAggregate.ts`, `filters.util.ts`).
-  '.': 18_000,
-  // It carries the root, a stored aggregate's metadata included.
-  './postgres': 58_000,
+  // A value type resolves its codec as its field registers (`valueCodec.ts`), with the text each column kind takes.
+  '.': 19_000,
+  // It carries the root, a stored aggregate's metadata included, and the value-type codec each edge applies.
+  './postgres': 59_200,
   // The migrator fills a new materialized view after creating its table (`viewFills`), and generates the triggers
   // keeping a stored aggregate (`generatedTriggers.ts`).
   './migrate': 79_200,
   // The client reads rows back by the entity's metadata (`http/wireRow.ts`), which any entity it is handed has loaded.
-  // It resolves an entity's stored aggregates as the root does.
-  './browser': 15_700,
+  // It resolves an entity's stored aggregates and value types as the root does.
+  './browser': 16_400,
 };
 
 async function checkSizeBudgets(): Promise<void> {

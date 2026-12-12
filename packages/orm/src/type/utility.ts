@@ -12,17 +12,26 @@ export type MongoId = {
 
 /**
  * Every value a column may hold. `Uint8Array` rather than `Buffer`, which would need `@types/node` and
- * collapse to `any` without it, switching every key check off.
+ * collapse to `any` without it, switching every key check off. A {@link ValueInstance} is a scalar too: a
+ * value type's instance, which a column reads and writes as one value, not a document to read into.
  */
-export type Scalar = string | number | boolean | bigint | Date | RegExp | Uint8Array | MongoId;
+export type Scalar = string | number | boolean | bigint | Date | RegExp | Uint8Array | MongoId | ValueInstance;
+
+/**
+ * A value type's instance: an object that prints itself as the text its column stores (`toJSON`), which the
+ * type's static `from` reads back. A scalar field, compared and ordered as the column's own value, never a
+ * relation or a JSON document to read into.
+ */
+export type ValueInstance = { toJSON(): string };
 
 /** A value a JSON document holds whole and every engine compares by equality, as `$addToSet` needs. */
 export type JsonScalar = string | number | boolean;
 
 /**
- * Scalar types with a meaningful ordering, accepted by `$lt`/`$lte`/`$gt`/`$gte`/`$between`.
+ * Scalar types with a meaningful ordering, accepted by `$lt`/`$lte`/`$gt`/`$gte`/`$between`. A value type
+ * orders as the column's own value, so it is comparable too.
  */
-export type QueryComparableScalar = string | number | bigint | Date;
+export type QueryComparableScalar = string | number | bigint | Date | ValueInstance;
 
 /**
  * Represents a database primary key value.

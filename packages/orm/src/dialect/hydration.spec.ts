@@ -62,11 +62,14 @@ class WideOwned {
   @Field(f.references(() => WideOwner).nullable()) ownerId?: bigint | null;
 }
 
+/** Each decoder by its kind, so the classification reads as the kind it decodes as. */
+const KIND_BY_DECODER = new Map(Object.entries(DECODERS).map(([kind, decode]) => [decode, kind]));
+
 /** Each field `dialect` decodes and as what: for a row on the wire, or with `json`, one crossing JSON in its parent's. */
 function decoded(dialect: AbstractSqlDialect, entity: AbstractType<object>, json = false) {
   return dialect
     .selectTerms(dialect.createContext(), entity, undefined, { json })
-    .flatMap(({ key, kind }) => (key && kind ? [[key, kind]] : []));
+    .flatMap(({ key, decode }) => (key && decode ? [[key, KIND_BY_DECODER.get(decode)]] : []));
 }
 
 describe('decoded fields', () => {

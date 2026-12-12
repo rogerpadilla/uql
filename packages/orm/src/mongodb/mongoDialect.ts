@@ -20,11 +20,13 @@ import {
   groupClauses,
   isGroupOp,
   LIKE_OPS,
+  mapCompared,
   likeRegex,
   whereOperators,
   sizeComparisons,
 } from '../dialect/operators.js';
 import {
+  aggregateCodecs,
   aggregateColumnField,
   groupPathField,
   type QueryJoin,
@@ -35,7 +37,7 @@ import {
   resolveSortableJoin,
 } from '../dialect/queryJoins.js';
 import { assertSoleId, fieldOf, getMeta, relationOf, soleIdOf } from '../entity/index.js';
-import { referenceKeys } from '../entity/metadata/definition.js';
+import { codecOf, fieldCodecOf, referenceKeys } from '../entity/metadata/definition.js';
 import { materializedView, queriedView } from '../entity/metadata/lookup.js';
 import type {
   RelationAggregateOp,
@@ -122,6 +124,7 @@ import {
   cachedIn,
 } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
+import type { FieldCodec } from '../util/valueCodec.js';
 import { decodeBigIntsExcept, decodeBigIntsIn } from '../util/wideNumber.js';
 import { textLanguage } from './textLanguage.js';
 import { vectorDistanceExpr } from './vectorDistance.js';
@@ -345,17 +348,6 @@ function declaredTypeName(type: unknown): string {
 
 const ID_KEY = '_id';
 
-/** Native operators that compare a field against values. On a key field, those values are sent as `ObjectId`s. */
-const KEY_OPERATORS: ReadonlySet<string> = new Set([
-  '$eq',
-  '$ne',
-  '$lt',
-  '$lte',
-  '$gt',
-  '$gte',
-  '$in',
-  '$nin',
-] satisfies MongoNativeOp[]);
 /** Atlas rejects a `$vectorSearch` asking for more candidates than this. */
 const MAX_NUM_CANDIDATES = 10_000;
 
@@ -582,18 +574,15 @@ export class MongoDialect extends AbstractDialect {
           }
           this.appendAggregateField(meta, key, lookup);
         }
-        const keyed = this.holdsKeys(meta, key);
+        const { expressed, rest } = splitExpressed(this.compared(meta, key, val));
         key = this.pathOf(meta, key);
-        const { expressed, rest } = splitExpressed(val);
         if (expressed !== undefined) {
-          andExpr(filter, this.fieldExpression(`$${key}`, expressed, this.operandOf(meta, keyed, '$where')));
+          andExpr(filter, this.fieldExpression(`$${key}`, expressed, this.operandOf(meta, '$where')));
         }
         if (isOperatorObject(rest)) {
-          const operators = this.transformOperators(rest);
-          filter[key] = keyed ? this.toWireOperands(operators) : operators;
+          filter[key] = this.transformOperators(rest);
         } else if (expressed === undefined) {
-          const wire = keyed ? this.toWireId(rest) : rest;
-          filter[key] = Array.isArray(wire) ? { $in: wire } : wire;
+          filter[key] = Array.isArray(rest) ? { $in: rest } : rest;
         }
       }
     }
@@ -1583,9 +1572,11 @@ export class MongoDialect extends AbstractDialect {
         // A 64-bit integer the pool reads as a `bigint` stays one for a `BigInt` field, and elsewhere is the number
         // it is where exact and its exact text past 2^53, as every SQL driver decodes one.
         const exact = meta.fields[key]?.type === BigInt;
+        const codec = fieldCodecOf(meta, meta.fields[key]);
         const decode = (value: unknown) => {
           const read = wireId ? this.fromWireId(value) : value;
-          return exact ? read : decodeBigIntsIn(read);
+          const decoded = exact ? read : decodeBigIntsIn(read);
+          return codec ? codec.from(decoded) : decoded;
         };
         return { column, key, decode };
       });
@@ -1643,7 +1634,10 @@ export class MongoDialect extends AbstractDialect {
     return row as E;
   }
 
-  /** An aggregate's rows with each 64-bit integer decoded as a document's is: a `bigint` only where the column reads a `BigInt` field. */
+  /**
+   * An aggregate's rows with each 64-bit integer decoded as a document's is: a `bigint` only where the column reads a
+   * `BigInt` field. An entry answering as a value-typed column reads back through that type, as a find's does.
+   */
   public normalizeAggregateRows<E extends Document, R extends Document>(
     entity: AbstractType<E>,
     q: QueryAggregate<E>,
@@ -1651,45 +1645,34 @@ export class MongoDialect extends AbstractDialect {
   ): R[] {
     const meta = getMeta(entity);
     const { joins } = resolveGroupJoins(meta, q);
+    const entries = parseGroupMap(q.$group, q.$select);
     const exact = new Set(
-      parseGroupMap(q.$group, q.$select)
+      entries
         .filter((entry) => aggregateColumnField(meta, joins, entry)?.field?.type === BigInt)
         .map((entry) => entry.alias),
     );
+    const codecs = [...aggregateCodecs(meta, joins, entries)];
     for (const row of rows) {
       decodeBigIntsExcept(row, (key) => exact.has(key));
+      const record: Record<string, unknown> = row;
+      for (const [key, codec] of codecs) {
+        record[key] = codec.from(record[key]);
+      }
     }
     return rows;
   }
 
   /**
    * A key as MongoDB stores it: a 24-hex string as an `ObjectId`, so a write matches the filter looking for
-   * it, and anything else as given. Only 24-hex, not any 12-byte string. Arrays convert element-wise.
+   * it, and anything else as given. Only 24-hex, not any 12-byte string.
    */
   public toWireId(value: unknown): unknown {
-    if (Array.isArray(value)) {
-      return value.map((it) => this.toWireId(it));
-    }
     return typeof value === 'string' && HEX_24.test(value) ? new ObjectId(value) : value;
   }
 
   /** Whether `key` holds ids the driver stores as `ObjectId`s: the entity's own `_id`, or a reference to one. */
   private holdsKeys<E>(meta: EntityMeta<E>, key: string): boolean {
     return holdsWireId(this.pathOf(meta, key), key, referenceKeys(meta));
-  }
-
-  /** Converts every operand `ops` compares a key against with {@link toWireId}, including inside a `$not`. */
-  private toWireOperands(ops: Record<string, unknown>): Record<string, unknown> {
-    return Object.fromEntries(
-      Object.entries(ops).map(([op, operand]) => [
-        op,
-        op === '$not' && isRecord(operand)
-          ? this.toWireOperands(operand)
-          : KEY_OPERATORS.has(op)
-            ? this.toWireId(operand)
-            : operand,
-      ]),
-    );
   }
 
   /** The seam out of the driver: an `ObjectId` becomes its hex string, the type the code declares. */
@@ -1756,12 +1739,18 @@ export class MongoDialect extends AbstractDialect {
     const inserting = callbackKey === 'onInsert';
     // MongoDB has no defaults: what SQL stores in a field an insert leaves out is written here.
     const omitted = new Set(inserting ? fieldKeys(meta, (field) => omittedValue(field) !== undefined) : []);
+    // A value-typed field stores the column's own JS value, as every SQL engine does.
+    const persist = (key: FieldKey<E>, value: unknown) => {
+      const codec = codecOf(meta.fields[key]);
+      return codec ? codec.to(value) : value;
+    };
+    const refKeys = referenceKeys(meta);
     return payloads.map((it) => {
       const valueOf = (key: FieldKey<E>) =>
         it[key] === undefined && omitted.has(key) ? omittedValue(fieldOf(meta, key)) : it[key];
       // The key is `_id` on an insert and immutable on an update, so it is left out of one: written under its
       // own name beside the `_id` the driver minted, it would be unreachable by the value the caller held.
-      const id = inserting ? valueOf(idKey) : undefined;
+      const id = inserting ? persist(idKey, valueOf(idKey)) : undefined;
       assertNoRaw(id, 'a write');
       if (inserting && id == null) {
         // Nothing gave the key a value, so the database is being asked to mint one.
@@ -1770,11 +1759,9 @@ export class MongoDialect extends AbstractDialect {
       const doc: Document = id == null ? {} : { [ID_KEY]: this.toWireId(id) };
       for (const key of new Set([...filterFieldKeys(meta, it, callbackKey), ...omitted])) {
         if (key === idKey) continue;
-        const value = valueOf(key);
+        const value = persist(key, valueOf(key));
         assertNoRaw(value, 'a write');
-        doc[this.resolveColumnName(key, fieldOf(meta, key))] = referenceKeys(meta).has(key)
-          ? this.toWireId(value)
-          : value;
+        doc[this.resolveColumnName(key, fieldOf(meta, key))] = refKeys.has(key) ? this.toWireId(value) : value;
       }
       // Keyed by column, which the driver's types read as `E`'s keys: they name the same fields.
       return doc as Partial<E>;
@@ -1793,12 +1780,8 @@ export class MongoDialect extends AbstractDialect {
     const { joins, where } = resolveGroupJoins(meta, q);
     const matched: Lookup = { stages: [], temps: [] };
     const match = this.matchStages(entity, where, opts, [], matched);
-    const { groupId, accumulators, columns, lookups } = this.buildGroupSpec(
-      meta,
-      parseGroupMap(q.$group, q.$select),
-      joins,
-      matched.temps,
-    );
+    const entries = parseGroupMap(q.$group, q.$select);
+    const { groupId, accumulators, columns, lookups } = this.buildGroupSpec(meta, entries, joins, matched.temps);
     const pipeline: MongoAggregationPipelineEntry<Document>[] = [
       ...match,
       // What the `$group` reads off each matched row through a lookup, the temporaries it then drops.
@@ -1816,7 +1799,7 @@ export class MongoDialect extends AbstractDialect {
     // $match stage for HAVING (post-group filtering)
     if (q.$having) {
       assertAggregateColumns(q.$having, emitted, '$having');
-      const havingFilter = this.buildHavingFilter(q.$having);
+      const havingFilter = this.buildHavingFilter(q.$having, aggregateCodecs(meta, joins, entries));
       if (hasKeys(havingFilter)) {
         pipeline.push({ $match: havingFilter });
       }
@@ -1942,8 +1925,8 @@ export class MongoDialect extends AbstractDialect {
       }
       this.assertKnownPathRoot(meta, key);
       this.appendAggregateField(meta, key, lookup);
-      const read = this.operandOf(meta, this.holdsKeys(meta, key), 'an aggregate $where');
-      return this.fieldExpression(`$${this.pathOf(meta, key)}`, val, read);
+      const read = this.operandOf(meta, 'an aggregate $where');
+      return this.fieldExpression(`$${this.pathOf(meta, key)}`, this.compared(meta, key, val), read);
     });
     return allOf(terms);
   }
@@ -2014,11 +1997,11 @@ export class MongoDialect extends AbstractDialect {
    * How what a field of `meta` is compared with reads in an expression, the one reader of it on every path: a ref
    * as the field it names, of the same document; any other SQL refused; a value as itself, a key's in its wire form.
    */
-  private operandOf<E>(meta: EntityMeta<E>, keyed: boolean, place: RawPlace): (value: unknown) => unknown {
+  private operandOf<E>(meta: EntityMeta<E>, place: RawPlace): (value: unknown) => unknown {
     return (value) => {
       if (!(value instanceof ColumnRef)) {
         assertNoRaw(value, place);
-        return literal(keyed ? this.toWireId(value) : value);
+        return literal(value);
       }
       const owner = value[REF_ENTITY];
       if (owner && owner !== meta.entity) {
@@ -2028,6 +2011,12 @@ export class MongoDialect extends AbstractDialect {
       }
       return `$${this.pathOf(meta, value[REF_KEY])}`;
     };
+  }
+
+  /** `key`'s condition with each value it is compared with as the field stores it: a value type's, a key's wire form. */
+  private compared<E>(meta: EntityMeta<E>, key: string, condition: unknown): unknown {
+    const stored = mapCompared(condition, fieldCodecOf(meta, meta.fields[key])?.to);
+    return mapCompared(stored, this.holdsKeys(meta, key) ? (value) => this.toWireId(value) : undefined);
   }
 
   /**
@@ -2058,17 +2047,21 @@ export class MongoDialect extends AbstractDialect {
     );
   }
 
-  private buildHavingFilter(having: Record<string, unknown>): Record<string, unknown> {
+  private buildHavingFilter(
+    having: Record<string, unknown>,
+    codecs: ReadonlyMap<string, FieldCodec>,
+  ): Record<string, unknown> {
     const filter: Record<string, unknown> = {};
     assertNoUndefined(having, '$having');
     for (const [alias, condition] of Object.entries(having)) {
+      const compared = mapCompared(condition, codecs.get(alias)?.to);
       // Classified exactly as the SQL side classifies a `$where`/`$having` value, so the two agree
       // on identical input. Keeping only numbers and objects dropped a string or boolean without a
       // word, handing back every group instead of the filtered ones.
-      if (isPlainObject(condition)) {
-        filter[alias] = this.transformOperators(condition, 'unsupported HAVING operator');
+      if (isPlainObject(compared)) {
+        filter[alias] = this.transformOperators(compared, 'unsupported HAVING operator');
       } else {
-        filter[alias] = Array.isArray(condition) ? { $in: condition } : condition;
+        filter[alias] = Array.isArray(compared) ? { $in: compared } : compared;
       }
     }
     return filter;

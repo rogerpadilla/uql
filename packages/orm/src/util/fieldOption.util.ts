@@ -27,6 +27,7 @@ const FIELD_OPTION_FAMILY = {
   onDelete: '*',
   enum: '*',
   schema: 'json',
+  of: ['string', 'numeric', 'date'],
   computed: '*',
   stored: '*',
   updatable: '*',

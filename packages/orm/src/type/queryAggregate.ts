@@ -81,7 +81,8 @@ type TotallingOp = SummingOp | AveragingOp;
 /**
  * Every aggregate op mapped to the argument it accepts: `$count` a field or `'*'` (`COUNT(*)`),
  * the totalling ops a numeric field, since totalling any other is an engine error or a coercion,
- * and `$min`/`$max`/`$countDistinct` any field.
+ * and `$min`/`$max`/`$countDistinct` any field. A value type keeps its type through `$min`/`$max`; a total
+ * widens past it, so it totals a plain numeric column, not a value-typed one whose widened type it cannot state.
  */
 type QueryAggregateArgMap<E> = Record<'$count', QueryAggregateArg<E>> &
   Record<TotallingOp, QueryFieldRef<E, FieldKeyOf<E, number | bigint>>> &

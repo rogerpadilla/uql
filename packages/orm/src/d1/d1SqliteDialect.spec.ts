@@ -1,5 +1,6 @@
 import BetterSqlite3 from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
+import { DECODERS } from '../dialect/hydrateColumn.js';
 import { Entity, f, Field, getEntities } from '../entity/index.js';
 import { SqlSchemaGenerator } from '../migrate/schemaGenerator.js';
 import { SqliteDialect } from '../sqlite/sqliteDialect.js';
@@ -103,7 +104,7 @@ describe('D1 vectors', () => {
 
   it('should read a vector back from its text', () => {
     const terms = dialect.selectTerms(dialect.createContext(), VectorItem, undefined);
-    expect(terms.find(({ key }) => key === 'vec')?.kind).toBe('vector');
+    expect(terms.find(({ key }) => key === 'vec')?.decode).toBe(DECODERS.vector);
   });
 
   /** Its text crosses JSON as it is, rather than as hex bytes. */

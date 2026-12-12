@@ -1,6 +1,14 @@
 import { underNoCaller } from '../context/context.js';
 import { fieldOf, getMeta, relationOf } from '../entity/index.js';
-import { generatedKeyOf, type KeyedRow, soleId, valueFieldOf } from '../entity/metadata/definition.js';
+import {
+  generatedKeyOf,
+  type KeyedRow,
+  soleId,
+  valueFieldOf,
+  codecOf,
+  fieldCodecOf,
+  aggregatedFieldOf,
+} from '../entity/metadata/definition.js';
 import { materializedView, queriedView } from '../entity/metadata/lookup.js';
 import {
   type AggregateCall,
@@ -74,7 +82,6 @@ import {
 import { utcTimestamp } from '../util/date.js';
 import {
   AGGREGATE_OPS,
-  aggregatedColumn,
   aggregateOwnAnswer,
   ancestorPaths,
   fieldKeys,
@@ -145,6 +152,7 @@ import {
 import { cachedIn, isJsonScalar } from '../util/object.util.js';
 import { escapeAnsiSqlLiteral } from '../util/sqlLiteral.js';
 import { kindOf, UqlUsageError } from '../util/uqlError.js';
+import type { FieldCodec } from '../util/valueCodec.js';
 import {
   AGGREGATE_PAGE_ALIAS,
   AGGREGATE_VALUE_ALIAS,
@@ -154,7 +162,7 @@ import {
   JSON_PULL_ALIAS,
   relationSortColumn,
 } from './aliases.js';
-import type { HydrateKind } from './hydrateColumn.js';
+import { type Decoder, DECODERS, type HydrateKind } from './hydrateColumn.js';
 import {
   holdsOperator,
   type JsonAccessMode,
@@ -182,6 +190,7 @@ import {
   isOrderedOp,
   isVectorQuery,
   LIKE_OPS,
+  mapCompared,
   namesRows,
   ORDERED_OPS,
   ORDERED_SYMBOLS,
@@ -195,6 +204,7 @@ import {
   NO_JOINS,
   type QueryJoins,
   type QuerySortOptions,
+  aggregateCodecs,
   aggregateColumnField,
   resolveGroupJoins,
   resolveQueryJoins,
@@ -206,6 +216,15 @@ import { VectorSqlDialect } from './vectorSqlDialect.js';
 
 /** A scalar field's operator as the SQL arithmetic computing it. */
 const SQL_ARITHMETIC = { $inc: '+', $mul: '*' } as const satisfies Record<keyof FieldUpdateOp, string>;
+
+/** A column's decoder: its family's decode, then the value type's `from` where it has one. */
+function composeDecoder(kind: HydrateKind | undefined, codec: FieldCodec | undefined): Decoder | undefined {
+  const base = kind ? DECODERS[kind] : undefined;
+  if (codec) {
+    return base ? (value) => codec.from(base(value)) : codec.from;
+  }
+  return base;
+}
 
 /**
  * Refuses a trigger's update, an `updateTable` or an `upsertInto`'s `$update`, setting an `updatable(false)` field. Its
@@ -227,13 +246,14 @@ type InsertShape<E> = {
   readonly meta: EntityMeta<E>;
   readonly payloads: KeyedRow<E>[];
   readonly keys: FieldKey<E>[];
-  readonly fields: (FieldOptions | undefined)[];
+  readonly fields: (FieldMeta | undefined)[];
   readonly columns: string[];
   readonly kinds: PersistKind[];
+  readonly codecs: (FieldCodec | undefined)[];
 };
 
-/** A column read by its flat key, and how its value decodes. */
-type HydratableField = readonly [string, HydrateKind];
+/** A column read by its flat key, and the decoder its value reads back through. */
+type HydratableField = readonly [key: string, decode: Decoder];
 
 /**
  * A JSON value a condition compares: `read` spells it the way each operator reads it, and `slot` is
@@ -275,10 +295,10 @@ export type SelectTerm = {
   readonly sql: string;
   readonly key?: string;
   readonly bare?: boolean;
-  /** How its value decodes, where the driver leaves that to the field. */
-  readonly kind?: HydrateKind;
-  /** Columns read by their flat key, each with how it decodes: a `*`'s fields, or an aggregate's aliases. */
-  readonly kinds?: readonly HydratableField[];
+  /** How its value reads back, where it needs decoding. */
+  readonly decode?: Decoder;
+  /** Columns read by their flat key, each with its decoder: a `*`'s fields, or an aggregate's aliases. */
+  readonly decodes?: readonly HydratableField[];
   /** A to-many's rows, each answering under these terms. */
   readonly rows?: readonly SelectTerm[];
   /** A joined row's key, whose `NULL` says the join matched no row. */
@@ -700,11 +720,11 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     const missingIds = opts.joined ? meta.ids.filter((key) => !selected.includes(key)) : [];
     const keys = missingIds.length ? [...missingIds, ...selected] : selected;
     if (!keys.length) {
-      const kinds = definedEntries(meta.fields).flatMap(([key, field]): HydratableField[] => {
-        const kind = this.fieldKind(meta, field);
-        return kind ? [[key, kind]] : [];
+      const decodes = definedEntries(meta.fields).flatMap(([key, field]): HydratableField[] => {
+        const decode = this.readDecoder(meta, field);
+        return decode ? [[key, decode]] : [];
       });
-      return [{ sql: `${this.escapeId(opts.prefix, true, true)}*`, bare: true, kinds }];
+      return [{ sql: `${this.escapeId(opts.prefix, true, true)}*`, bare: true, decodes }];
     }
     return keys.map((key) =>
       key instanceof QuerySql
@@ -716,15 +736,15 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
   /** One field's column, or the expression an inlined one stands for, as the projection reads it. */
   private fieldTerm<E>(ctx: QueryContext, meta: EntityMeta<E>, key: FieldKey<E>, opts: SelectOptions): SelectTerm {
     const field = fieldOf(meta, key);
-    const kind = this.fieldKind(meta, field, opts.json);
+    const decode = this.readDecoder(meta, field, opts.json);
     const inlined = this.inlinedOperand(ctx, meta, key, opts.prefix);
     if (inlined) {
-      return { sql: opts.json ? this.carried(inlined, field) : inlined, key, kind };
+      return { sql: opts.json ? this.carried(inlined, field) : inlined, key, decode };
     }
     const columnName = this.resolveColumnName(key, field);
     const column = this.escapeId(opts.prefix, true, true) + this.escapeId(columnName);
     const sql = opts.json ? this.carried(column, field) : this.selectFieldExpr(column, field);
-    return { sql, key, bare: sql === column && columnName === key, kind };
+    return { sql, key, bare: sql === column && columnName === key, decode };
   }
 
   /**
@@ -1038,7 +1058,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
         const key = relationTermKey(term);
         terms.push({
           sql: term.sql,
-          kind: term.kind,
+          decode: term.decode,
           rows: term.rows,
           key: `${join.path}.${key}`,
           joinedKey: key === idKey,
@@ -1166,7 +1186,8 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
       return;
     }
 
-    const parts = whereOperators(val, 'unknown operator').map(([op, value]) =>
+    const condition = mapCompared(val, fieldCodecOf(meta, meta.fields[key])?.to);
+    const parts = whereOperators(condition, 'unknown operator').map(([op, value]) =>
       this.fieldCondition(ctx, entity, key as FieldKey<E>, op, value, opts),
     );
     ctx.append(conjunction(parts));
@@ -1892,7 +1913,8 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     // may name these and nothing else, so one map answers both "is this legal?" and "what do I
     // emit for it?".
     const emittedColumns: Record<string, string> = {};
-    const kinds: HydratableField[] = [];
+    const decodes: HydratableField[] = [];
+    const codecs = aggregateCodecs(meta, joins, entries);
 
     for (const { entry, value } of reads) {
       const column = derived ? this.escapeId(entry.alias) : value.sql;
@@ -1903,9 +1925,9 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
       }
       emittedColumns[entry.alias] = expr;
       selectParts.push(named(expr, entry.alias));
-      const kind = this.groupEntryKind(meta, joins, entry);
-      if (kind) {
-        kinds.push([entry.alias, kind]);
+      const decode = composeDecoder(this.groupEntryKind(meta, joins, entry), codecs.get(entry.alias));
+      if (decode) {
+        decodes.push([entry.alias, decode]);
       }
     }
 
@@ -1922,11 +1944,11 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
       ctx.append(` GROUP BY ${groupKeys.join(', ')}`);
     }
 
-    this.having(ctx, q.$having ?? {}, emittedColumns);
+    this.having(ctx, q.$having ?? {}, emittedColumns, codecs);
 
     const sorted = this.aggregateSort(ctx, q.$sort, emittedColumns);
     this.pager(ctx, q, sorted);
-    return [{ sql: selectParts.join(', '), kinds }];
+    return [{ sql: selectParts.join(', '), decodes }];
   }
 
   /**
@@ -1995,7 +2017,12 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     return emittedColumns[key] ?? throwUnknownAggregateColumn(key, clause);
   }
 
-  protected having(ctx: QueryContext, having: QueryHavingMap, emittedColumns: Record<string, string>): void {
+  protected having(
+    ctx: QueryContext,
+    having: QueryHavingMap,
+    emittedColumns: Record<string, string>,
+    codecs: ReadonlyMap<string, FieldCodec>,
+  ): void {
     assertNoUndefined(having, '$having');
     const entries = Object.entries(having);
     if (!entries.length) return;
@@ -2005,7 +2032,8 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
       if (index > 0) ctx.append(' AND ');
       // A HAVING may only name a column the statement emits. Falling back to the bare key produced
       // `HAVING "status" = ?` over an ungrouped column, which every engine rejects.
-      this.havingCondition(ctx, this.aggregateRef(emittedColumns, alias, '$having'), condition);
+      const compared = mapCompared(condition, codecs.get(alias)?.to);
+      this.havingCondition(ctx, this.aggregateRef(emittedColumns, alias, '$having'), compared);
     });
   }
 
@@ -2032,7 +2060,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
   }
 
   /** Every operator of one `HAVING` condition, `AND`-joined. */
-  protected havingCondition(ctx: QueryContext, expr: string, condition: QueryHavingMap[string]): void {
+  protected havingCondition(ctx: QueryContext, expr: string, condition: unknown): void {
     const refusal = 'unsupported HAVING operator';
     const parts = whereOperators(condition, refusal).map(([op, value]) =>
       orRefuse(this.operatorCondition(ctx, expr, op, value), `${refusal}: ${op}`),
@@ -2180,21 +2208,23 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
     // Resolve each key's field and escaped column once, then index into them: re-reading
     // `meta.fields[key]` per record cost 40 redundant lookups on a 10-row, 4-column insert.
     const width = keys.length;
-    const fields: (FieldOptions | undefined)[] = new Array(width);
+    const fields: (FieldMeta | undefined)[] = new Array(width);
     const columns: string[] = new Array(width);
     const kinds: PersistKind[] = new Array(width);
+    const codecs: (FieldCodec | undefined)[] = new Array(width);
     for (let i = 0; i < width; i++) {
       const key = keys[i];
       const field = meta.fields[key];
       fields[i] = field;
       columns[i] = this.escapedColumnName(meta, key);
       kinds[i] = this.persistKind(field);
+      codecs[i] = codecOf(field);
     }
-    return { meta, payloads, keys, fields, columns, kinds };
+    return { meta, payloads, keys, fields, columns, kinds, codecs };
   }
 
   /** `(a, b), (c, d)` - the row constructor an INSERT and a MERGE source both write. */
-  protected appendValueRows<E>(ctx: QueryContext, { payloads, keys, fields, kinds }: InsertShape<E>): void {
+  protected appendValueRows<E>(ctx: QueryContext, { payloads, keys, fields, kinds, codecs }: InsertShape<E>): void {
     const width = keys.length;
     for (let r = 0; r < payloads.length; r++) {
       ctx.append(r > 0 ? '), (' : '(');
@@ -2203,10 +2233,14 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
         if (i > 0) {
           ctx.append(', ');
         }
-        const value = record[keys[i]];
-        if (value === undefined) {
+        const raw = record[keys[i]];
+        if (raw === undefined) {
           this.appendDefaultInsertValue(ctx, fields[i]);
-        } else if (kinds[i] === 'plain') {
+          continue;
+        }
+        const codec = codecs[i];
+        const value = codec ? codec.to(raw) : raw;
+        if (kinds[i] === 'plain') {
           // The overwhelmingly common case in a bulk insert, so it binds without a dispatch.
           ctx.addValue(value);
         } else {
@@ -2222,7 +2256,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
    * across all records). `DEFAULT` delegates to the database default; SQLite overrides this since
    * it does not support the `DEFAULT` keyword inside `VALUES`.
    */
-  protected appendDefaultInsertValue(ctx: QueryContext, _field: FieldOptions | undefined): void {
+  protected appendDefaultInsertValue(ctx: QueryContext, _field: FieldMeta | undefined): void {
     ctx.append('DEFAULT');
   }
 
@@ -2672,8 +2706,9 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
    * value - overriding this and delegating back to `super` ran every check twice, measurably slowing
    * every INSERT/UPDATE.
    */
-  protected formatPersistableValue(ctx: QueryContext, field: FieldOptions | undefined, value: unknown): void {
-    this.writePersistableValue(ctx, this.persistKind(field), field, value);
+  protected formatPersistableValue(ctx: QueryContext, field: FieldMeta | undefined, value: unknown): void {
+    const codec = codecOf(field);
+    this.writePersistableValue(ctx, this.persistKind(field), field, codec ? codec.to(value) : value);
   }
 
   /** How a column's values are written: a function of the column, so a bulk insert classifies each once. */
@@ -2711,11 +2746,13 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
       const kind = this.hydrateKind(field);
       return kind && !undecoded && this.decodedAtWire(kind, field) ? undefined : kind;
     }
-    const target = getMeta(relationOf(meta, spec.relation).entity());
-    const key = aggregatedColumn(spec.op, spec.field);
-    return key === undefined
-      ? this.hydrateKind(aggregateOwnAnswer(spec.op))
-      : this.fieldKind(target, target.fields[key], true);
+    const read = aggregatedFieldOf(meta, spec);
+    return read ? this.fieldKind(read.meta, read.field, true) : this.hydrateKind(aggregateOwnAnswer(spec.op));
+  }
+
+  /** The decoder a field's value reads back through, composed once as its term is written. */
+  private readDecoder<E>(meta: EntityMeta<E>, field: FieldMeta | undefined, undecoded?: boolean): Decoder | undefined {
+    return composeDecoder(this.fieldKind(meta, field, undecoded), fieldCodecOf(meta, field));
   }
 
   /**
@@ -3239,7 +3276,7 @@ export abstract class AbstractSqlDialect extends VectorSqlDialect implements Sql
         this.appendRelationSubquery(fragmentCtx, meta, relKey, relation, { prefix: parent }, { op: '$count', where }),
       );
       // A tally comes back as its driver reads a COUNT, which on some is text.
-      return { sql, key: `${COUNT_RESULT_KEY}.${relKey}`, kind: 'number' };
+      return { sql, key: `${COUNT_RESULT_KEY}.${relKey}`, decode: DECODERS.number };
     });
   }
 

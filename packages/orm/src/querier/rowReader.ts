@@ -1,5 +1,4 @@
 import type { SelectTerm } from '../dialect/abstractSqlDialect.js';
-import { DECODERS } from '../dialect/hydrateColumn.js';
 import type { RawRow } from '../type/index.js';
 import { isRecord } from '../util/index.js';
 
@@ -15,15 +14,15 @@ const slotAt = (path: Path): Slot => ({ parent: path.slice(0, -1), key: path[pat
 /**
  * How each row of one statement becomes the entity's, from the terms its SQL was written with: its dotted
  * columns nested, a joined row kept only where its key is, a to-many's rows read by their own terms, and each
- * value the driver leaves to the field decoded. Resolved once per statement, so a row pays for no discovery.
+ * value decoded by the decoder its term carries. Resolved once per statement, so a row pays for no discovery.
  */
 export function rowReader<T>(terms: readonly SelectTerm[]): (row: RawRow) => T {
   const dotted = new Map<string, Path>();
   const joined: (Slot & { readonly idKey: string })[] = [];
   const mapped: (Slot & { readonly map: (value: unknown) => unknown })[] = [];
-  for (const { key, kind, kinds, rows, joinedKey } of terms) {
-    for (const [field, fieldKind] of kinds ?? []) {
-      mapped.push({ parent: TOP, key: field, map: DECODERS[fieldKind] });
+  for (const { key, decode, decodes, rows, joinedKey } of terms) {
+    for (const [field, fieldDecode] of decodes ?? []) {
+      mapped.push({ parent: TOP, key: field, map: fieldDecode });
     }
     if (key === undefined) {
       continue;
@@ -40,8 +39,8 @@ export function rowReader<T>(terms: readonly SelectTerm[]): (row: RawRow) => T {
       const read = rowReader(rows);
       mapped.push({ ...slot, map: (value) => (Array.isArray(value) ? value : JSON.parse(String(value))).map(read) });
     }
-    if (kind) {
-      mapped.push({ ...slot, map: DECODERS[kind] });
+    if (decode) {
+      mapped.push({ ...slot, map: decode });
     }
   }
   const [firstDotted] = dotted.keys();

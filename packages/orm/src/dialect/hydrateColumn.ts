@@ -1,6 +1,6 @@
 import { hexToBytes } from '../util/bytes.js';
 import { decodeDate } from '../util/date.js';
-import { decodeWideNumber } from '../util/wideNumber.js';
+import { decodeWideNumber, parseBigInt } from '../util/wideNumber.js';
 import { decodeFloat32s, parseVectorLiteral, type VectorCast } from './vectorCast.js';
 
 /**
@@ -21,7 +21,8 @@ export type HydrateKind =
   | 'float32'
   | VectorCast;
 
-type Decoder = (value: unknown) => unknown;
+/** How one column's value reads back. */
+export type Decoder = (value: unknown) => unknown;
 
 /** A decoder of the text a driver returned; anything else it already decoded, and is kept. */
 function fromText(decode: (text: string, value: unknown) => unknown): Decoder {
@@ -58,18 +59,9 @@ export const DECODERS: Readonly<Record<HydrateKind, Decoder>> = {
   // Only a string can be bytes that crossed JSON: bytes a driver already decoded stay as they are.
   bytes: (value) =>
     typeof value === 'string' && value.startsWith(BYTES_PREFIX) ? hexToBytes(value.slice(BYTES_PREFIX.length)) : value,
-  // A number too, not just text: `type: BigInt` is BIGINT, which the pg pools decode at the wire.
-  bigint: (value) => {
-    if (typeof value === 'bigint') {
-      return value;
-    }
-    try {
-      return BigInt(asText(value) ?? Number(value));
-    } catch {
-      // Not an integer after all (a fractional column declared `bigint`); keep what the driver gave.
-      return value;
-    }
-  },
+  // A number too, not just text: `type: BigInt` is BIGINT, which the pg pools decode at the wire. What spells no
+  // integer (a fractional column declared `bigint`) keeps what the driver gave.
+  bigint: (value) => (typeof value === 'bigint' ? value : (parseBigInt(asText(value) ?? Number(value)) ?? value)),
   number: fromText(decodeWideNumber),
   decimal: (value) => asText(value) ?? String(value),
   json: fromText((text, value) => {

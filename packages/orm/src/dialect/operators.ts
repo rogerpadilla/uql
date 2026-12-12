@@ -227,6 +227,28 @@ export function sizeComparisons(size: unknown): [keyof QuerySizeComparisonOps, u
 export const EQUALITY_OPS: ReadonlySet<string> = new Set<string>(['$eq', '$ne', '$in', '$nin']);
 
 /**
+ * `condition` with each value its field is compared with mapped by `to`, through `$not`: the one walk a value type,
+ * a MongoDB key's `ObjectId` and a wire read convert by. A pattern, a null check and an array operator stay as they are.
+ */
+export function mapCompared(condition: unknown, to: ((value: unknown) => unknown) | undefined): unknown {
+  if (!to) {
+    return condition;
+  }
+  if (Array.isArray(condition)) {
+    return condition.map(to);
+  }
+  if (!isPlainObject(condition)) {
+    return condition == null ? condition : to(condition);
+  }
+  return Object.fromEntries(
+    Object.entries(condition).map(([op, value]) => [
+      op,
+      op === '$not' || EQUALITY_OPS.has(op) || ORDERED_OPS.has(op) ? mapCompared(value, to) : value,
+    ]),
+  );
+}
+
+/**
  * `value` as a `$like` pattern matching it literally. The pattern language is the same on every engine:
  * `%` and `_` are wildcards, `\` escapes, and `[` is escaped since SQL Server reads it as a character class.
  */

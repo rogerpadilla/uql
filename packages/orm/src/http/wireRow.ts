@@ -1,10 +1,11 @@
-import { EQUALITY_OPS, isGroupOp, isOrderedOp } from '../dialect/operators.js';
-import { getMeta, valueFieldOf } from '../entity/metadata/definition.js';
-import { relationOf } from '../entity/metadata/lookup.js';
+import { isGroupOp, mapCompared } from '../dialect/operators.js';
+import { aggregatedFieldOf, fieldCodecOf, getMeta, valueFieldOf } from '../entity/metadata/definition.js';
 import type { EntityMeta, FieldMeta } from '../type/index.js';
 import { decodeDate } from '../util/date.js';
-import { aggregatedColumn, subqueryAggregateOf, columnFamily } from '../util/field.util.js';
+import { columnFamily, subqueryAggregateOf } from '../util/field.util.js';
 import { cachedIn, definedEntries, isPlainObject } from '../util/object.util.js';
+import type { FieldCodec } from '../util/valueCodec.js';
+import { parseBigInt } from '../util/wideNumber.js';
 import type { WireAnswer } from './wireCall.js';
 
 type Convert = (value: unknown) => unknown;
@@ -15,26 +16,25 @@ type Plan = {
   readonly relations: ReadonlyMap<string, EntityMeta<object>>;
 };
 
-/** How a field converts one way, `undefined` where JSON carries it as it is. */
-type FieldConvert = (field: FieldMeta) => Convert | undefined;
+/** How a field converts one way, by the field it reads as and its value type, `undefined` where JSON carries it as it is. */
+type FieldConvert = (field: FieldMeta, codec: FieldCodec | undefined) => Convert | undefined;
 
-/** What JSON cannot hold as the server holds it: a `bigint`, sent as its digits. */
-const sent: FieldConvert = (field) => (valueFieldOf(field).type === BigInt ? String : undefined);
+/** What JSON cannot hold as the server holds it: a `bigint`, sent as its digits. A value type's `toJSON` prints its own. */
+const sent: FieldConvert = (field, codec) => (!codec && valueFieldOf(field).type === BigInt ? String : undefined);
 
 /**
  * What JSON carried as text: a `bigint`'s digits, and a date's ISO text. A time of day stays the text it is, and so
- * does text no `bigint` spells, for the engine to refuse as it refuses any malformed value.
+ * does text no `bigint` spells, for the engine to refuse as it refuses any malformed value. A value type reads its
+ * text back through the type's `from`.
  */
-const received: FieldConvert = (field) => {
+const received: FieldConvert = (field, codec) => {
   const { type } = valueFieldOf(field);
+  if (codec) {
+    // A transport carrying the value already read (superjson) hands it over as it is.
+    return (value) => (typeof value === 'string' ? codec.from(value) : value);
+  }
   if (type === BigInt) {
-    return (text) => {
-      try {
-        return BigInt(String(text));
-      } catch {
-        return text;
-      }
-    };
+    return (text) => parseBigInt(String(text)) ?? text;
   }
   // A transport carrying a `Date` as one (superjson) hands it over read already.
   return columnFamily(type) === 'date' ? (text) => (text instanceof Date ? text : decodeDate(String(text))) : undefined;
@@ -155,8 +155,9 @@ function planOf<E>(meta: EntityMeta<E>, convertField: FieldConvert): Plan {
   return {
     fields: new Map(
       definedEntries(meta.fields).flatMap(([key, field]): [string, Convert][] => {
-        const source = readField(meta, field);
-        const to = source && convertField(source);
+        const spec = subqueryAggregateOf(field);
+        const source = spec ? aggregatedFieldOf(meta, spec)?.field : field;
+        const to = source && convertField(source, fieldCodecOf(meta, field));
         return to ? [[key, to]] : [];
       }),
     ),
@@ -177,36 +178,10 @@ function whereOf<E>(meta: EntityMeta<E>, where: unknown): unknown {
     Object.entries(where).map(([key, value]) => {
       const to = plan.fields.get(key);
       if (to) {
-        return [key, compared(value, to)];
+        return [key, mapCompared(value, to)];
       }
       const target = plan.relations.get(key);
       return [key, target ? whereOf(target, value) : isGroupOp(key) ? whereOf(meta, value) : value];
     }),
   );
-}
-
-/** A field's condition with each value it compares with read by `to`: a pattern or a null check stays as it is. */
-function compared(condition: unknown, to: Convert): unknown {
-  if (Array.isArray(condition)) {
-    return condition.map(to);
-  }
-  if (!isPlainObject(condition)) {
-    return condition == null ? condition : to(condition);
-  }
-  return Object.fromEntries(
-    Object.entries(condition).map(([op, value]) => [
-      op,
-      op === '$not' || EQUALITY_OPS.has(op) || isOrderedOp(op) ? compared(value, to) : value,
-    ]),
-  );
-}
-
-/** The field a field's value reads as: a relation aggregate's, none for one answering as itself, which needs no conversion. */
-function readField<E>(meta: EntityMeta<E>, field: FieldMeta): FieldMeta | undefined {
-  const spec = subqueryAggregateOf(field);
-  if (!spec) {
-    return field;
-  }
-  const key = aggregatedColumn(spec.op, spec.field);
-  return key === undefined ? undefined : getMeta(relationOf(meta, spec.relation).entity()).fields[key];
 }

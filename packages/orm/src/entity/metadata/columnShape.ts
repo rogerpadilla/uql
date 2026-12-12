@@ -7,11 +7,11 @@ import type {
   RelationAggregateSpec,
 } from '../../type/index.js';
 import {
-  AGGREGATE_OPS,
   aggregatedColumn,
   subqueryAggregateOf,
   aggregateOwnAnswer,
   isIntegerColumn,
+  keepsColumn,
 } from '../../util/field.util.js';
 import { getKeys } from '../../util/object.util.js';
 import { fieldOf, relationOf } from './lookup.js';
@@ -30,6 +30,7 @@ const KEPT = {
   distance: true,
   enum: true,
   schema: true,
+  of: true,
   nullable: true,
   wire: true,
   name: false,
@@ -89,8 +90,8 @@ export function relationAggregateShape<E>(
 }
 
 /**
- * What an aggregate over `meta`'s `key` answers, as {@link AGGREGATE_OPS} says, less its nullability, which its
- * caller decides. Only one answering as the column it read keeps that column's shape and key; a total widens it.
+ * What an aggregate over `meta`'s `key` answers, less its nullability, which its caller decides. Only one that
+ * {@link keepsColumn} keeps that column's shape and key, its value type included; a total widens it.
  */
 export function aggregateShape(
   meta: EntityMeta<object>,
@@ -103,7 +104,7 @@ export function aggregateShape(
     return aggregateOwnAnswer(op);
   }
   const { nullable: _, ...shape } = fieldShape(meta, column, sources);
-  return AGGREGATE_OPS[op].answers === 'total' ? summedShape(shape) : shape;
+  return keepsColumn(op) ? shape : summedShape(shape);
 }
 
 /** A sum of a column: its kind, past any bound, since a sum outgrows its values; a whole number's is a `BIGINT`. */

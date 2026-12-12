@@ -20,7 +20,7 @@ import {
 } from '../dialect/jsonSql.js';
 import {
   type EntityMeta,
-  type FieldOptions,
+  type FieldMeta,
   type Query,
   type QueryContext,
   QuerySql,
@@ -175,7 +175,7 @@ export class SqliteDialect extends AbstractSqlDialect {
    * SQLite does not support the `DEFAULT` keyword inside `VALUES`. Inline the metadata default
    * when declared, else `NULL` (which is also how SQLite auto-generates INTEGER PRIMARY KEYs).
    */
-  protected override appendDefaultInsertValue(ctx: QueryContext, field: FieldOptions | undefined): void {
+  protected override appendDefaultInsertValue(ctx: QueryContext, field: FieldMeta | undefined): void {
     if (field?.defaultValue !== undefined) {
       this.formatPersistableValue(ctx, field, field.defaultValue);
     } else {

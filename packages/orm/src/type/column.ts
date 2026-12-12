@@ -16,7 +16,7 @@ import type { TenantKey } from './policy.js';
 import type { Wire } from './query.js';
 import type { QuerySql } from './querySql.js';
 import type { StandardSchemaV1 } from './standardSchema.js';
-import type { Type, Json, JsonDocument, JsonScalar, AbstractType } from './utility.js';
+import type { Type, Json, JsonDocument, JsonScalar, AbstractType, ValueInstance } from './utility.js';
 import type { VectorDistance } from './vector.js';
 
 /** Where a column builder holds its options, so every string key of a builder is a method. */
@@ -24,6 +24,12 @@ export const COLUMN_OPTIONS: unique symbol = Symbol('columnOptions');
 
 /** What a builder has written and the value a row holds, carried for the type level alone: nothing sets it. */
 export declare const COLUMN_TYPE: unique symbol;
+
+/**
+ * A value type a column reads and writes as: any class whose static `from(text)` parses what its instances'
+ * `toJSON()` prints, `Temporal.PlainDate` or a `Money` class. uql never names the type, so a polyfill works.
+ */
+export type ValueType = { from(text: string): ValueInstance };
 
 /**
  * A column as `f` declares it: the options the registry reads, and for the type level the options written so
@@ -148,6 +154,8 @@ export interface NumericColumn<in out O, in out V> extends ColumnBuilder<O, V, '
   /** Digits in all: a `DECIMAL`, read as a number where the builder is `f.number()`, rounding where it must. */
   precision(this: TypeNotSql, digits: number): NumericColumn<O & { readonly precision: number }, V>;
   scale(this: TypeNotSql, digits: number): NumericColumn<O & { readonly scale: number }, V>;
+  /** Reads and writes the column as `type`, `f.decimal(12, 2).of(Money)`: the row holds what `from` answers. */
+  of<T extends ValueType>(type: T): With<O, ReturnType<T['from']>, { readonly of: T }, 'numeric'>;
   /** Makes it the primary key, which the database generates. A key the caller supplies is `.id()`. */
   autoIncrement(
     this: Lacking<'nullable' | 'isId'>,
@@ -156,11 +164,15 @@ export interface NumericColumn<in out O, in out V> extends ColumnBuilder<O, V, '
 
 export interface StringColumn<in out O, in out V> extends ColumnBuilder<O, V, 'string'> {
   length(this: TypeNotSql, length: number): StringColumn<O & { readonly length: number }, V>;
+  /** Reads and writes the column as `type`, `f.string().of(EmailAddress)`: the row holds what `from` answers. */
+  of<T extends ValueType>(type: T): With<O, ReturnType<T['from']>, { readonly of: T }, 'string'>;
 }
 
 export interface DateColumn<in out O, in out V> extends ColumnBuilder<O, V, 'date'> {
   /** Fractional-second digits. */
   precision(this: TypeNotSql, digits: number): DateColumn<O & { readonly precision: number }, V>;
+  /** Reads and writes the column as `type`, `f.column('date').of(Temporal.PlainDate)`: the row holds what `from` answers. */
+  of<T extends ValueType>(type: T): With<O, ReturnType<T['from']>, { readonly of: T }, 'date'>;
 }
 
 export interface VectorColumn<in out O, in out V> extends ColumnBuilder<O, V, 'vector'> {

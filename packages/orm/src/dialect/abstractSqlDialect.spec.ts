@@ -5,6 +5,7 @@ import { Company, Item, ItemAdjustment, MeasureUnitCategory, Tax, User, VectorIt
 import type { QueryContext, SqlDialectFeatures, SqlDialectName } from '../type/index.js';
 import { aliasOf, memberRefs, sql, refs, tableOf } from '../util/index.js';
 import { AbstractSqlDialect, type RelationRows } from './abstractSqlDialect.js';
+import { DECODERS } from './hydrateColumn.js';
 import { MYSQL_FEATURES } from './mysqlLikeSqlDialect.js';
 
 class TestSqlDialect extends AbstractSqlDialect {
@@ -226,9 +227,9 @@ describe('AbstractSqlDialect', () => {
       $select: { first: { $min: { createdAt: true } }, n: { $count: '*' } },
     });
 
-    expect(term.kinds).toEqual([
-      ['first', 'number'],
-      ['n', 'number'],
+    expect(term.decodes).toEqual([
+      ['first', DECODERS.number],
+      ['n', DECODERS.number],
     ]);
   });
 

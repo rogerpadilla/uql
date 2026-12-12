@@ -9,6 +9,7 @@ import {
   type StampEvent,
   type StandardSchemaV1,
   type Type,
+  type ValueType,
   type VectorDistance,
   type Wire,
 } from '../type/index.js';
@@ -117,6 +118,10 @@ export class ColumnOptionsBuilder {
 
   scale(scale: number): ColumnOptionsBuilder {
     return this.with({ scale });
+  }
+
+  of(of: ValueType): ColumnOptionsBuilder {
+    return this.with({ of });
   }
 
   autoIncrement(): ColumnOptionsBuilder {

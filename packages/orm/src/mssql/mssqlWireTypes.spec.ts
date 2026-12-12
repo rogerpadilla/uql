@@ -35,6 +35,18 @@ describe('decodeWireTypes', () => {
     ]);
   });
 
+  /** `tedious` reads a `TIME` as a `Date` on the epoch, where every other engine answers its text. */
+  it('should decode a TIME to the text every other engine answers', () => {
+    const columns = columnsOf({ opens: 'Time' });
+
+    expect(
+      decodeWireTypes(
+        [{ opens: new Date('1970-01-01T09:30:15.000Z') }, { opens: new Date('1970-01-01T09:30:15.120Z') }],
+        columns,
+      ),
+    ).toEqual([{ opens: '09:30:15' }, { opens: '09:30:15.120' }]);
+  });
+
   it('should return the rows untouched when no column needs decoding', () => {
     const rows = [{ n: 1 }];
 
@@ -53,10 +65,21 @@ describe('decodeWireTypes', () => {
     expect(decodeWireTypes(rows, { id: { type: { name: 'BigInt' } } })).toBe(rows);
   });
 
-  /** A NULL stays NULL: only a string is a candidate, since that is how the driver spells the type. */
-  it('should leave a null and an already-numeric value as they are', () => {
-    const columns = columnsOf({ id: 'BigInt' });
+  /** A NULL stays NULL, and a value already in the form its type reads as is kept. */
+  it('should leave a null and an already-decoded value as they are', () => {
+    const columns = columnsOf({ id: 'BigInt', uuid: 'UniqueIdentifier', opens: 'Time' });
 
-    expect(decodeWireTypes([{ id: null }, { id: 7 }], columns)).toEqual([{ id: null }, { id: 7 }]);
+    expect(
+      decodeWireTypes(
+        [
+          { id: null, uuid: null, opens: null },
+          { id: 7, uuid: 7, opens: '09:30:15' },
+        ],
+        columns,
+      ),
+    ).toEqual([
+      { id: null, uuid: null, opens: null },
+      { id: 7, uuid: 7, opens: '09:30:15' },
+    ]);
   });
 });

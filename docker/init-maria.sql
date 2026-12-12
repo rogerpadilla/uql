@@ -37,3 +37,5 @@ CREATE DATABASE IF NOT EXISTS test_kept;
 GRANT ALL PRIVILEGES ON test_kept.* TO 'test'@'%';
 CREATE DATABASE IF NOT EXISTS test_vector;
 GRANT ALL PRIVILEGES ON test_vector.* TO 'test'@'%';
+CREATE DATABASE IF NOT EXISTS test_value_type;
+GRANT ALL PRIVILEGES ON test_value_type.* TO 'test'@'%';

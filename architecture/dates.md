@@ -27,6 +27,18 @@ A zoneless column stays available as `columnType: 'timestamp'`. uql binds and re
 
 A column stating none holds the engine's own (`defaultTimestampPrecision`: 6 on Postgres, 0 on MySQL, 7 on SQL Server), and introspection reads it as that, so drift sees a bare `TIMESTAMPTZ` as wider than the `TIMESTAMPTZ(3)` a `Date` field declares, and `generate:from-db` writes the `precision` the column has, unless it is the 3 a field states by stating none.
 
+## Temporal and other value types
+
+`.of(Type)` makes a date column read and write as `Type`, through a codec resolved as the field registers (`util/valueCodec.ts`). The column keeps its own value, so everything above holds unchanged; the codec only converts at its edges, by the text each column kind takes and prints:
+
+| Column                                             | Takes, at the write                 | Hands `from`    | Pairs with           |
+| :------------------------------------------------- | :---------------------------------- | :-------------- | :------------------- |
+| `DATE`                                             | a bare day, `2026-12-12`            | the day         | `Temporal.PlainDate` |
+| `time`                                             | `HH:mm[:ss[.fff]]`                  | the text        | `Temporal.PlainTime` |
+| `f.date()`, `timestamp`, `datetime`, `timestamptz` | an instant naming its offset or `Z` | its UTC instant | `Temporal.Instant`   |
+
+Anything else is refused at the write, naming the field: a `PlainDateTime` names no instant, and a `ZonedDateTime` names a zone no column keeps. An instant keeps the milliseconds a `Date` holds, so its nanoseconds are cut. A time of day reads back as text on every engine, SQL Server's included, whose driver's `Date` its wire types read back as text (`mssqlWireTypes.ts`).
+
 ## Not done
 
 - **SQLite stores text, not epoch numbers** as MikroORM and Drizzle's integer modes do: text keeps the `TEXT` column, sorts, and is what `currentTimestamp`, triggers and uql's own literals write.

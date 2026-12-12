@@ -10,6 +10,7 @@ import {
   type Except,
   type FieldKey,
   type FieldMeta,
+  type RelationAggregateSpec,
   type Merge,
   type FieldOptions,
   type FilterOptions,
@@ -61,10 +62,13 @@ import {
 } from '../../type/index.js';
 import {
   aggregateField,
+  aggregatedColumn,
   defaultReadKeys,
+  keepsColumn,
   fieldKeys,
   isInlinedExpression,
   storedAggregateOf,
+  subqueryAggregateOf,
 } from '../../util/field.util.js';
 import {
   fieldOptionConflict,
@@ -82,6 +86,8 @@ import {
   isRecord,
   isPlainObject,
   whereWith,
+  type FieldCodec,
+  resolveCodec,
 } from '../../util/index.js';
 import {
   contextKeys,
@@ -100,7 +106,7 @@ import {
 import { UqlUsageError } from '../../util/uqlError.js';
 import { type MemberRegistrations, ownRegistrations } from '../decorator/bag.js';
 import type { ViewSources } from './columnShape.js';
-import { fieldOf, queriedView, readsBeyondRow } from './lookup.js';
+import { fieldOf, queriedView, readsBeyondRow, relationOf } from './lookup.js';
 import { storedAggregate } from './storedAggregate.js';
 import { aggregateColumns, findColumns } from './viewColumns.js';
 
@@ -138,7 +144,10 @@ function addField<E>(meta: EntityMeta<E>, key: string, opts: FieldOptions): void
   // Flagged when the author gave `references` but no `type`, so schema generation knows to resolve the
   // column from the referenced primary key (picking up its `columnType`, length and chained keys)
   // instead of treating whatever ends up in `type` as deliberate.
-  fieldStore(meta)[key] = { name: key, ...opts, ...(!opts.type && { typeFromReference: true }) };
+  const field: FieldMeta = { name: key, ...opts, ...(!opts.type && { typeFromReference: true }) };
+  // A literal default is stored as the column's own value, which the DDL and MongoDB's fill write.
+  const codec = opts.of && opts.defaultValue !== undefined ? codecOf(field) : undefined;
+  fieldStore(meta)[key] = codec ? { ...field, defaultValue: codec.to(opts.defaultValue) } : field;
 }
 
 /** `meta`'s fields as a store a key is written into: a generic entity's fields are read-only by type. */
@@ -893,6 +902,49 @@ export function valueFieldOf(field: FieldMeta, seen?: Set<EntityGetter>): FieldM
   seen = (seen ?? new Set()).add(field.references);
   const target = registeredMeta(field.references());
   return valueFieldOf(fieldOf(target, soleIdOf(target, 'a foreign key')), seen);
+}
+
+/** Each value-typed field's codec, resolved from its `of` the first time it is asked for: `null` where it has none. */
+const codecs = new WeakMap<FieldMeta, FieldCodec | null>();
+
+/**
+ * The codec a field's values convert by: its own, or the key it references', so a foreign key to a value-typed
+ * key reads and writes as that key does. Resolved from `of` wherever the field was written, a derived one included.
+ */
+export function codecOf(field: FieldMeta | undefined): FieldCodec | undefined {
+  if (!field) {
+    return undefined;
+  }
+  const valued = valueFieldOf(field);
+  let codec = codecs.get(valued);
+  if (codec === undefined) {
+    codec = valued.of ? resolveCodec(valued.of, valued) : null;
+    codecs.set(valued, codec);
+  }
+  return codec ?? undefined;
+}
+
+/** The column a relation aggregate reads, in the entity it aggregates; `undefined` for one answering as itself. */
+export function aggregatedFieldOf<E>(
+  meta: EntityMeta<E>,
+  spec: RelationAggregateSpec,
+): { readonly meta: EntityMeta<object>; readonly field: FieldMeta | undefined } | undefined {
+  const key = aggregatedColumn(spec.op, spec.field);
+  if (key === undefined) {
+    return undefined;
+  }
+  const target = getMeta(relationOf(meta, spec.relation).entity());
+  return { meta: target, field: target.fields[key] };
+}
+
+/** The codec a field's values convert by where it is read or compared: a relation aggregate's where it keeps its column. */
+export function fieldCodecOf<E>(meta: EntityMeta<E>, field: FieldMeta | undefined): FieldCodec | undefined {
+  const spec = subqueryAggregateOf(field);
+  if (!spec) {
+    return codecOf(field);
+  }
+  const read = keepsColumn(spec.op) ? aggregatedFieldOf(meta, spec) : undefined;
+  return read && fieldCodecOf(read.meta, read.field);
 }
 
 /** A row of `E` as far as reading its key goes: a record or a write, whatever its values. */

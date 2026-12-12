@@ -14,3 +14,4 @@ export * from './rowKey.util.js';
 export * from './relationQuery.util.js';
 export * from './sql.util.js';
 export * from './string.util.js';
+export * from './valueCodec.js';
