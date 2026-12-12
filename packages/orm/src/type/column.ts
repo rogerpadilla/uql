@@ -26,8 +26,8 @@ export const COLUMN_OPTIONS: unique symbol = Symbol('columnOptions');
 export declare const COLUMN_TYPE: unique symbol;
 
 /**
- * A value type a column reads and writes as: any class whose static `from(text)` parses what its instances'
- * `toJSON()` prints, `Temporal.PlainDate` or a `Money` class. uql never names the type, so a polyfill works.
+ * A value type a column reads and writes as: anything whose `from(text)` parses what its values' `toJSON()` prints,
+ * `Temporal.PlainDate`, a `Money` class, or `{ from: (text) => new Decimal(text) }` over a library type.
  */
 export type ValueType = { from(text: string): ValueInstance };
 

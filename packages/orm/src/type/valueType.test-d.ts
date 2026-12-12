@@ -42,6 +42,12 @@ export function ofSwapsTheValueTheRowHolds() {
   expectTypeOf<ColumnValueOf<typeof nullable>>().toEqualTypeOf<Day>();
 }
 
+export function ofTakesAPlainAdapterOverALibraryType() {
+  // A library type with a string `toJSON()` but no static `from` (decimal.js, big.js) takes an adapter object.
+  const price = f.decimal(12, 2).of({ from: (text: string) => new Money(text) });
+  expectTypeOf<ColumnValueOf<typeof price>>().toEqualTypeOf<Money>();
+}
+
 export function ofTakesAValueTypeOnly() {
   // @ts-expect-error a number is no value type: it has no static from
   f.string().of(42);
