@@ -335,6 +335,22 @@ class PostgresDialectSpec extends PgFamilySpec {
     );
     expect(values).toEqual([10, 50]);
   }
+
+  /** A conflict key the entity fills on every update stays out of the SET list: the upsert matched on it. */
+  shouldKeepAConflictKeyAnUpdateFillsOutOfTheUpsertSet() {
+    @Entity({ name: 'RefreshedCode' })
+    class RefreshedCode {
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(f.string().onUpdate(() => 'refreshed')) code!: string;
+      @Field(f.string()) label!: string;
+    }
+    const { sql: statement } = this.exec((ctx) =>
+      this.dialect.upsert(ctx, RefreshedCode, { $conflict: { code: true } }, { code: 'a', label: 'x' }),
+    );
+    expect(statement).toBe(
+      'INSERT INTO "RefreshedCode" ("code", "label") VALUES ($1, $2) ON CONFLICT ("code") DO UPDATE SET "label" = EXCLUDED."label"',
+    );
+  }
 }
 
 createSpec(new PostgresDialectSpec());

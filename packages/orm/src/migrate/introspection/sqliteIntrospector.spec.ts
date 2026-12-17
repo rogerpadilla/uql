@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { generatedExpression, namedChecks } from './sqliteIntrospector.js';
+import { SqliteDialect } from '../../sqlite/sqliteDialect.js';
+import { createMockQuerier, createMockQuerierPool } from '../../test/index.js';
+import type { TableRowReader } from './abstractSqlSchemaIntrospector.js';
+import { generatedExpression, namedChecks, SqliteSchemaIntrospector } from './sqliteIntrospector.js';
 
 /**
  * SQLite reports no generated column's expression, so it is read out of the `CREATE TABLE` it kept
@@ -52,5 +55,36 @@ describe('namedChecks', () => {
       { name: '_uql_t__s_1a2b3c', expression: "`s` IN ('a)', 'b')" },
       { name: '_uql_t__ck_4d5e6f', expression: '(n * 2) < 10' },
     ]);
+  });
+});
+
+/** The catalogue reads a defensive shape: an expression entry whose text the statement keeps none of, and a table gone. */
+describe('SqliteSchemaIntrospector defensive reads', () => {
+  class Probe extends SqliteSchemaIntrospector {
+    readIndexes(read: TableRowReader, table: string) {
+      return this.getIndexes(read, table);
+    }
+    readChecks(read: TableRowReader, table: string) {
+      return this.getChecks(read, table);
+    }
+  }
+  const probe = new Probe(createMockQuerierPool(new SqliteDialect(), async () => createMockQuerier()));
+  const readerOf = (responses: readonly unknown[][]) => {
+    let at = 0;
+    return async () => responses[at++] as never;
+  };
+
+  it('should read an expression entry whose text the CREATE INDEX keeps none of as empty', async () => {
+    const read = readerOf([
+      [{ seq: 0, name: 'ix', unique: 0, origin: 'c', partial: 0 }],
+      [{ kind: 'table', name: 't', sql: 'CREATE TABLE t (a)' }],
+      [{ name: null }],
+    ]);
+
+    expect(await probe.readIndexes(read, 't')).toEqual([{ name: 'ix', entries: [{ expression: '' }], unique: false }]);
+  });
+
+  it('should read no check of a table whose definition is gone', async () => {
+    expect(await probe.readChecks(readerOf([[]]), 't')).toEqual([]);
   });
 });

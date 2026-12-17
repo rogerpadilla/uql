@@ -18,6 +18,7 @@ describe('context in SQL on an engine holding no row to a policy', () => {
     expect(dialect.contextBinding([['tenantId', '1']])).toBeUndefined();
     expect(() => dialect.contextRead('tenantId', 'text')).toThrow("MySQL reads no context key in SQL, so 'tenantId'");
     expect(() => dialect.rowSecurityBypassQuery()).toThrow('MySQL holds no row to a policy itself');
+    expect(() => dialect.rowSecurityApplies(getMeta(Company))).toThrow('MySQL holds no row to a policy itself');
   });
 });
 

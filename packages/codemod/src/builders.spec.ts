@@ -143,6 +143,13 @@ export const Order = defineEntity({
   }));`);
   });
 
+  it('names the callbacks after the variable a chained defineEntity initializes, its name no literal', () => {
+    const { text } = build(`export const Order = defineEntity({
+  fields: { id: { type: Number, isId: true }, title: { type: String } },
+}).indexes((order, index) => [index([order.title])]);`);
+    expect(text).toContain('title: f.string()');
+  });
+
   it('should refuse a foreign key whose relation it cannot name, or with no type of its own', () => {
     const input = `export const Order = defineEntity({
   name: 'Order',

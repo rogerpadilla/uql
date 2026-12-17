@@ -50,7 +50,7 @@
     "clean": "rimraf dist .tsconfig.tsbuildinfo"
   },
   "peerDependencies": {
-    "@electric-sql/pglite": ">=0.5.15 <0.6",
+    "@electric-sql/pglite": ">=0.5.15 <0.7",
     "@libsql/client": ">=0.6.0 <0.19",
     "@neondatabase/serverless": ">=0.9.0 <2",
     "@nestjs/common": ">=10.0.0 <13",
@@ -122,9 +122,9 @@
     "@electric-sql/pglite-pgvector": "0.1.3",
     "@libsql/client": "^0.18.0",
     "@neondatabase/serverless": "^1.2.2",
-    "@nestjs/common": "^12.6.3",
-    "@nestjs/core": "^12.6.3",
-    "@nestjs/testing": "^12.6.3",
+    "@nestjs/common": "^12.7.2",
+    "@nestjs/core": "^12.7.2",
+    "@nestjs/testing": "^12.7.2",
     "@tursodatabase/database": "^0.8.4",
     "@tursodatabase/serverless": "^1.4.1",
     "@types/better-sqlite3": "^9.6.0",
@@ -134,15 +134,15 @@
     "@types/ws": "^8.18.2",
     "better-sqlite3": "^13.2.0",
     "express": "^5.3.0",
-    "mariadb": "^3.5.5",
-    "mongodb": "^7.10.0",
-    "mssql": "^12.8.4",
-    "mysql2": "^3.26.6",
+    "mariadb": "^3.5.6",
+    "mongodb": "^7.10.1",
+    "mssql": "^12.8.8",
+    "mysql2": "^3.27.0",
     "pg": "^8.23.1",
     "pg-query-stream": "^4.17.1",
     "rxjs": "^7.8.2",
     "sqlite-vec": "^0.1.9",
-    "ws": "^8.23.2"
+    "ws": "^8.23.3"
   },
   "author": "Roger Padilla",
   "repository": {

@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { Computed, Entity, f, Field, ManyToMany, OneToMany } from '../entity/index.js';
-import { assertDefined } from '../test/index.js';
+import { assertDefined, provisioningTimeout } from '../test/index.js';
 import { sqlPools, syncedPool } from '../test/sqlPools.js';
 import { sql } from '../util/sql.js';
 import { introspectorFor } from './introspection/registry.js';
@@ -141,15 +141,19 @@ describe.each(sqlPools('test_kept'))('a stored aggregate on %s', (_engine, conne
   });
 
   // The child first: its triggers and their fill read the parent's new column, so every table changes before them.
-  it('should add a stored aggregate to tables already holding rows, whatever order the entities come in', async () => {
-    const ledger = await pool().insertOne(KeptLedger, { name: 'added' });
-    await pool().insertMany(KeptEntry, [{ ledgerId: ledger, amount: 6, posted: true }]);
-    await new Migrator(pool(), { entities: [BareLedger, KeptEntry, KeptTag, KeptLedgerTag] }).sync({ safe: false });
+  it(
+    'should add a stored aggregate to tables already holding rows, whatever order the entities come in',
+    async () => {
+      const ledger = await pool().insertOne(KeptLedger, { name: 'added' });
+      await pool().insertMany(KeptEntry, [{ ledgerId: ledger, amount: 6, posted: true }]);
+      await new Migrator(pool(), { entities: [BareLedger, KeptEntry, KeptTag, KeptLedgerTag] }).sync({ safe: false });
 
-    await new Migrator(pool(), { entities: [KeptEntry, KeptLedgerTag, KeptLedger, KeptTag] }).sync();
-    const added = await pool().findOneById(KeptLedger, ledger, { $select: { entryCount: true, postedTotal: true } });
-    expect([added?.entryCount, added?.postedTotal]).toEqual([1, 6]);
-  });
+      await new Migrator(pool(), { entities: [KeptEntry, KeptLedgerTag, KeptLedger, KeptTag] }).sync();
+      const added = await pool().findOneById(KeptLedger, ledger, { $select: { entryCount: true, postedTotal: true } });
+      expect([added?.entryCount, added?.postedTotal]).toEqual([1, 6]);
+    },
+    provisioningTimeout,
+  );
 
   it('should plan nothing once synced', async () => {
     expect(await new Migrator(pool(), { entities: ENTITIES }).planSync({ safe: false })).toEqual([]);

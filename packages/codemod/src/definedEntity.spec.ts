@@ -629,4 +629,19 @@ defineEntity(Post, {
 
     expect(text).toContain("const Post = defineEntity({\n\tname: 'Post',\n\tfields: {\n\t\tid:");
   });
+
+  it('should keep a computed field key as written, which no plain name spells', () => {
+    const { text } = convert(`import { defineEntity } from 'uql-orm';
+class Post {}
+defineEntity(Post, {
+  fields: {
+    id: { type: Number, isId: true },
+    [key]: { type: String },
+  },
+  indexes: [{ columns: (post) => [post.id] }],
+});
+`);
+
+    expect(text).toContain('[key]: f.string()');
+  });
 });

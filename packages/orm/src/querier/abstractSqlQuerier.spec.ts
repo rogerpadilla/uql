@@ -859,6 +859,13 @@ describe('AbstractSqlQuerier native policy binding', () => {
     ]);
   });
 
+  it('should refuse a statement when the bypass answer is no boolean, holding no tenant apart', async () => {
+    const querier = new NativeSqlQuerier();
+    querier.roleCheck = async () => ({ rows: [{ bypasses: 1 }] });
+
+    await expect(withContext({ orgId: 1 }, () => querier.run(ping))).rejects.toThrow('lets past row-level security');
+  });
+
   it('should bind nothing again for a statement under the context its transaction holds', async () => {
     const querier = new NativeSqlQuerier();
 

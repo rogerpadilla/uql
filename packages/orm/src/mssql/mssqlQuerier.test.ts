@@ -2,7 +2,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { SqlQuerierPoolIt } from '../querier/abstractSqlQuerierPool-test.js';
 import { VectorQuerierIt } from '../querier/vectorQuerier-test.js';
-import { Company, createSpec, mssqlConnection } from '../test/index.js';
+import { Company, createSpec, mssqlConnection, provisioningTimeout } from '../test/index.js';
 import type { Type } from '../type/index.js';
 import { sql } from '../util/sql.js';
 import { MsSqlQuerierPool } from './mssqlQuerierPool.js';
@@ -58,7 +58,7 @@ describe('MsSqlQuerierPool', () => {
       await pool.end();
       await admin.run(sql.text(`DROP DATABASE IF EXISTS ${database}`));
       await admin.end();
-    });
+    }, provisioningTimeout);
 
     await expect(pool.all`SELECT 1 AS one`).rejects.toThrow('Login failed');
     await admin.run(sql.text(`CREATE DATABASE ${database}`));

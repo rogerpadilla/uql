@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
+import type { PgResult } from './pgExecution.js';
 import { pipelined } from './pgPipeline.js';
 
 /** A connection recording what a query writes to it, binding each value as the wire would. */
@@ -38,6 +39,24 @@ function clientOn(connection: ReturnType<typeof recordingConnection>) {
     }
   }
   return new Recording();
+}
+
+/** A client whose `Query` cannot be pipelined, as pg-native's, answering each query as `answer` says and recording it. */
+function nativeClient(answer: (sql: string, ran: string[]) => PgResult | Promise<PgResult>) {
+  const ran: string[] = [];
+  class Native {
+    static readonly Query = class {
+      submit() {}
+    };
+    getTypeParser() {
+      return String;
+    }
+    query(sql: unknown) {
+      ran.push(String(sql));
+      return Promise.resolve(answer(String(sql), ran));
+    }
+  }
+  return { client: new Native(), ran };
 }
 
 describe('a pipelined list', () => {
@@ -79,26 +98,29 @@ describe('a pipelined list', () => {
   });
 
   it("should run the statements in turn where the client's Query cannot be pipelined, as pg-native's", async () => {
-    const ran: string[] = [];
-    class Native {
-      static readonly Query = class {
-        submit() {}
-      };
-      getTypeParser() {
-        return String;
-      }
-      query(sql: unknown) {
-        ran.push(String(sql));
-        return Promise.resolve(sql === 'SELECT 2' ? Promise.reject(new Error('refused')) : { rows: [], rowCount: 0 });
-      }
-    }
+    const { client, ran } = nativeClient((sql) =>
+      sql === 'SELECT 2' ? Promise.reject(new Error('refused')) : { rows: [], rowCount: 0 },
+    );
     const statements = [
       { sql: 'BEGIN', values: [] },
       { sql: 'SELECT 1', values: [] },
       { sql: 'SELECT 2', values: [] },
       { sql: 'SELECT 3', values: [] },
     ];
-    await expect(pipelined(new Native(), statements, 1)).rejects.toMatchObject({ statementIndex: 1 });
+    await expect(pipelined(client, statements, 1)).rejects.toMatchObject({ statementIndex: 1 });
     expect(ran).toEqual(['BEGIN', 'SELECT 1', 'SELECT 2']);
+  });
+
+  it("should return each statement's result in order where the client's Query cannot be pipelined", async () => {
+    const { client, ran } = nativeClient((_sql, ran) => ({ rows: [{ n: ran.length }], rowCount: 1 }));
+    const results = await pipelined(client, [
+      { sql: 'SELECT 1', values: [] },
+      { sql: 'SELECT 2', values: [] },
+    ]);
+    expect(ran).toEqual(['SELECT 1', 'SELECT 2']);
+    expect(results).toEqual([
+      { rows: [{ n: 1 }], rowCount: 1 },
+      { rows: [{ n: 2 }], rowCount: 1 },
+    ]);
   });
 });

@@ -60,10 +60,11 @@ export function storedAggregate<E>(
   const joins = parentJoins(relation, meta.ids.length).map(({ column }) => column);
   const watched = [...new Set([...joins, ...(spec.field ? [spec.field] : []), ...read])];
   return {
-    // Its value over no rows, which a parent holds until its first related row.
+    // Its value over no rows, which a parent holds until its first related row. Only a storable op reaches here,
+    // and each reads a number over no rows, never the null a non-storable aggregate would.
     column: {
       ...relationAggregateShape(meta, spec, sources),
-      defaultValue: AGGREGATE_OPS[spec.op].overNoRows ?? undefined,
+      defaultValue: AGGREGATE_OPS[spec.op].overNoRows!,
     },
     kept: { key, subquery, relation, rows, where, watched },
   };

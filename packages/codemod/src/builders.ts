@@ -657,9 +657,7 @@ function relationsText(
     return `(${rel}) => (${listed})`;
   }
   const base = relations.getStart();
-  const edits = [...options].flatMap(([relation, written]) =>
-    written.length ? [withOptions(relation, written, base)] : [],
-  );
+  const edits = [...options].map(([relation, written]) => withOptions(relation, written, base));
   const literal = returnedLiteral(relations);
   if (literal && added.length) {
     edits.push(appendedEntries(literal, added, base));

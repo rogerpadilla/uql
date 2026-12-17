@@ -28,7 +28,7 @@ services:
       - ./docker/init-mysql.sql:/docker-entrypoint-initdb.d/init-mysql.sql
 
   mariadb:
-    image: mariadb:13.0
+    image: mariadb:13.1
     restart: always
     environment:
       MYSQL_ROOT_PASSWORD: 'root'
@@ -51,7 +51,7 @@ services:
       - ./docker/init-maria.sql:/docker-entrypoint-initdb.d/init-maria.sql
 
   postgres:
-    image: pgvector/pgvector:pg18
+    image: pgvector/pgvector:pg19
     restart: always
     environment:
       POSTGRES_USER: test
@@ -59,7 +59,7 @@ services:
       POSTGRES_DB: test
     ports:
       - 5442:5432
-    container_name: uql-postgres-18
+    container_name: uql-postgres-19
     healthcheck:
       # `-h`, so this waits for the real server rather than the socket-only one the entrypoint runs
       # while initializing, and runs the init script, as the mysql check above explains.
@@ -202,9 +202,9 @@ services:
   # Atlas Local: a one-node replica set, which transactions need, with the Atlas Search that
   # `$vectorSearch` and a `vectorSearch` index need, where a plain server answers `SearchNotEnabled`.
   mongodb:
-    image: mongodb/mongodb-atlas-local:8
+    image: mongodb/mongodb-atlas-local:9
     restart: always
-    container_name: uql-mongodb-8
+    container_name: uql-mongodb-9
     # Fixed, since the replica set stores its host: a recreated container would no longer be a member of it.
     hostname: uql-mongodb
     ports:

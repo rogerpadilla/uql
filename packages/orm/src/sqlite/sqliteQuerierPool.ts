@@ -33,6 +33,7 @@ export class SqliteQuerierPool extends AbstractLocalSqliteQuerierPool<LocalSqlit
   protected override async createDb(): Promise<LocalSqliteDatabase> {
     const { extensions, ...driverOpts } = this.opts ?? {};
 
+    /* v8 ignore start -- `bun:sqlite` opens only under Bun, which the bun leg covers; vitest runs the better-sqlite3 path below. */
     if (typeof Bun !== 'undefined') {
       const { Database } = await import('bun:sqlite');
       const bunOpts = { ...driverOpts, safeIntegers: true };
@@ -45,6 +46,7 @@ export class SqliteQuerierPool extends AbstractLocalSqliteQuerierPool<LocalSqlit
         extensions,
       );
     }
+    /* v8 ignore stop */
     const { default: BetterSqlite3 } = await import('better-sqlite3');
     return extendSqlite(new BetterSqlite3(this.filename, driverOpts).defaultSafeIntegers(true), extensions);
   }

@@ -82,6 +82,27 @@ describe('toExpress', () => {
     expect(res.body).toEqual({ error: { message: 'the body could not be read', status: 413, kind: 'usage' } });
   });
 
+  /** A body stream no longer readable, as one already consumed is, the reader refuses with a 5xx: it answers a plain 400. */
+  it('should answer a body stream that is not readable with a 400', async () => {
+    app = express();
+    app.use(
+      '/api/v1',
+      (req, _res, next) => {
+        req.readable = false;
+        next();
+      },
+      toExpress(createApi({ pool, include: [User] })),
+    );
+
+    const res = await request(app)
+      .post('/api/v1/user/insertOne')
+      .type('json')
+      .send({ payload: { name: 'John' } });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: { message: 'the body could not be read', status: 400, kind: 'usage' } });
+  });
+
   /** An app parsing JSON everywhere hands the router a body read already, which it takes as it is. */
   it('should take a body parsed by an express.json() mounted before it', async () => {
     mockQuerier.insertOne.mockResolvedValue(1);

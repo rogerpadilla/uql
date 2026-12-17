@@ -82,12 +82,10 @@ export default defineConfig({
         'packages/*/src/browser/type/**/*.ts',
         'packages/*/src/**/types.ts', // Pure type definition files
       ],
-      thresholds: {
-        statements: 99.9,
-        branches: 99.8,
-        functions: 99.9,
-        lines: 99.9,
-      },
+      // 100% of what this leg measures. Bun-only code (`bunSql/`, the `bun:sqlite` branch of `sqliteQuerierPool`)
+      // runs in the bun leg, which Coveralls merges with this one; the `bun:sqlite` branch is `v8 ignore`d here so
+      // each leg reports 100% of what it alone can run.
+      thresholds: { 100: true },
     },
     css: false,
   },

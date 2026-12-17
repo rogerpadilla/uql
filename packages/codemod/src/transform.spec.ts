@@ -586,6 +586,16 @@ void Orm;
       );
     });
 
+    it('moves an uncommented trigger into an empty list @Entity states, with no trailing comma', () => {
+      const { text } = codemod(/*ts*/ `
+      @Entity({ triggers: [] })
+      @Trigger({ on: 'afterInsert', run: audit })
+      class Post { id?: number; }
+    `);
+
+      expect(text).toContain("@Entity({ triggers: [{ on: 'afterInsert', run: audit }] })");
+    });
+
     it('keeps a rewrite inside a decorator it moves, and drops the import with its last use', () => {
       const { text } = codemodFile(/*ts*/ `import { Entity, Index } from 'uql-orm';
 @Entity()
@@ -751,6 +761,27 @@ class Post { id?: number; }
     `);
 
       expect(unresolved).toContainEqual(expect.stringContaining(NO_ENTITY));
+    });
+
+    it('reports a bare relation decorator, which passes no target', () => {
+      const { unresolved } = codemod(/*ts*/ `
+      @Entity()
+      class Post { @Id() id?: number; @ManyToOne company?: Company; }
+      class Company { id?: number; }
+    `);
+
+      expect(unresolved).toContainEqual(expect.stringContaining('it is used without being called'));
+    });
+
+    it('reads no one target of a relation typed as two entities whose options name one', () => {
+      const { text } = codemod(/*ts*/ `
+      @Entity()
+      class Post { @Id() id?: number; @ManyToOne({ entity: () => Company }) company?: Company | Other; }
+      class Company { id?: number; }
+      class Other { id?: number; }
+    `);
+
+      expect(text).toContain('company?: Company | Other;');
     });
 
     it('folds an index into a file whose shallowest indent is the unit, on one line', () => {
@@ -2803,6 +2834,18 @@ t.index([raw\`lower("email")\`], { where: 'active' });
       expect(text).toContain(
         "defineEntity({ name: 'Note', fields: {} }).policies([{ must: { ownerId: $context.userId }, ops: ['update', 'delete'] }, { must: { tenantId: 1 } }]);",
       );
+    });
+
+    it('should rewrite a security filter beside another chained section it leaves as written', () => {
+      const { text, unresolved } = codemod(/*ts*/ `
+        import { defineEntity } from 'uql-orm';
+        export const Note = defineEntity({ name: 'Note', fields: {} })
+          .filters({ mine: { where: (ctx) => ({ ownerId: ctx?.userId }), security: true } })
+          .indexes((note, index) => [index([note.id])]);
+      `);
+      expect(unresolved).toEqual([]);
+      expect(text).toContain('.policies([{ must: { ownerId: $context.userId } }])');
+      expect(text).toContain('.indexes((note, index) => [index([note.id])])');
     });
 
     it('should report one it cannot read as data, and leave it as written', () => {

@@ -2,6 +2,10 @@
 
 Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [1.0.2] - 2026-12-17
+
+- PGlite 0.6, which ships PostgreSQL 19, is supported.
+
 ## [1.0.1] - 2026-12-12
 
 - The README and the coding-agent skill cover value types, including `.of({ from: (text) => new Decimal(text) })` over a library type whose `toJSON()` already prints its text, such as decimal.js.

@@ -1717,11 +1717,7 @@ export abstract class AbstractQuerier implements Querier {
   }
 
   /** Whether a delete is its one statement over `q`: no hook, cascade or page needs its rows read first. */
-  private deletesByFilter<E extends object>(
-    entity: Type<E>,
-    q: QuerySearch<E>,
-    opts: StatementOptions | undefined,
-  ): boolean {
+  private deletesByFilter<E extends object>(entity: Type<E>, q: QuerySearch<E>, opts: StatementOptions): boolean {
     const meta = getMeta(entity);
     return (
       !this.watchesDelete(entity) && !cascadingRelations(meta, 'delete').length && !this.settlesWrite(entity, q, opts)
@@ -1737,14 +1733,13 @@ export abstract class AbstractQuerier implements Querier {
   private async deleteRows<E extends object>(
     entity: Type<E>,
     q: QuerySearch<E>,
-    opts?: StatementOptions,
+    opts: StatementOptions,
     read?: E[],
   ): Promise<number> {
     const meta = getMeta(entity);
-    const deleting = opts ?? {};
     // A soft delete is an update, held as one: its written row checked, and its transitions. Its stamp is filled as it
     // writes, so the row the guard sees sets no field.
-    const held = this.guarded(entity, [{}], accessOf(meta, deleting));
+    const held = this.guarded(entity, [{}], accessOf(meta, opts));
     if (!read && !held.reads && this.deletesByFilter(entity, q, opts)) {
       return this.internalDeleteMany(entity, q, opts);
     }
@@ -1753,7 +1748,7 @@ export abstract class AbstractQuerier implements Querier {
     return this.atomically(async () => {
       // A hook receives the rows themselves; the ids read off them name the same rows a second read might not.
       const doomed =
-        read ?? (await this.readForWrite(entity, watched ? q : idOnlyQuery(meta, q), deletionOf(meta, deleting).opts));
+        read ?? (await this.readForWrite(entity, watched ? q : idOnlyQuery(meta, q), deletionOf(meta, opts).opts));
       if (!doomed.length) {
         return 0;
       }
@@ -1763,7 +1758,7 @@ export abstract class AbstractQuerier implements Querier {
         this.writeBatches(ids, meta.ids.length, async (batch) => {
           // Children first: they hold the foreign key, which a schema without `ON DELETE CASCADE` enforces.
           if (cascades) {
-            await this.deleteChildren(entity, batch, deleting);
+            await this.deleteChildren(entity, batch, opts);
           }
           return this.internalDeleteMany(entity, { $where: whereIds(meta, batch) }, opts);
         });

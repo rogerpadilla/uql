@@ -114,22 +114,49 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** A querier whose driver session `settle()` ends, as the driver does itself, with its commit and abort watched. */
+function sessionState() {
+  const querier = new MongodbQuerier(new MongoDialect(), new MongoClient('mongodb://127.0.0.1:1'));
+  let open = false;
+  vi.spyOn(ClientSession.prototype, 'startTransaction').mockImplementation(() => {
+    open = true;
+  });
+  vi.spyOn(ClientSession.prototype, 'inTransaction').mockImplementation(() => open);
+  const commit = vi.spyOn(ClientSession.prototype, 'commitTransaction');
+  const abort = vi.spyOn(ClientSession.prototype, 'abortTransaction');
+  return {
+    querier,
+    commit,
+    abort,
+    settle: () => {
+      open = false;
+    },
+  };
+}
+
 /** The driver settles its own transaction state, so a commit it refused may leave none open to abort. */
 describe('MongodbQuerier transactions', () => {
   it('should send no abort after a commit that ended the transaction it failed', async () => {
-    const querier = new MongodbQuerier(new MongoDialect(), new MongoClient('mongodb://127.0.0.1:1'));
-    let open = false;
-    vi.spyOn(ClientSession.prototype, 'startTransaction').mockImplementation(() => {
-      open = true;
-    });
-    vi.spyOn(ClientSession.prototype, 'inTransaction').mockImplementation(() => open);
-    vi.spyOn(ClientSession.prototype, 'commitTransaction').mockImplementation(async () => {
-      open = false;
+    const { querier, commit, abort, settle } = sessionState();
+    commit.mockImplementation(async () => {
+      settle();
       throw new Error('commit refused');
     });
-    const abort = vi.spyOn(ClientSession.prototype, 'abortTransaction');
 
     await expect(querier.transaction(async () => {})).rejects.toThrow('commit refused');
+    expect(abort).not.toHaveBeenCalled();
+    await querier.release();
+  });
+
+  /** The driver can settle a transaction itself, so a manual commit may find none open: it sends nothing. */
+  it('should commit a manual transaction the driver already ended, sending no commit', async () => {
+    const { querier, commit, abort, settle } = sessionState();
+
+    await querier.beginTransaction();
+    settle();
+    await querier.commitTransaction();
+
+    expect(commit).not.toHaveBeenCalled();
     expect(abort).not.toHaveBeenCalled();
     await querier.release();
   });

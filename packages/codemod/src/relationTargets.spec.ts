@@ -61,4 +61,10 @@ describe('toRelationTargets', () => {
     const written = `class Post { @ManyToOne(() => User) author?: User; @OneToMany(options) posts?: Post[]; @ManyToOne({ ...shared }) editor?: User; }`;
     expect(rewrite(written)).toBe(written);
   });
+
+  it('should pass a shorthand entity first, reading its name', () => {
+    expect(rewrite(`class Post { @ManyToOne({ entity, references: (post) => post.authorId }) author?: User; }`)).toBe(
+      `class Post { @ManyToOne(entity, { references: (post) => post.authorId }) author?: User; }`,
+    );
+  });
 });
