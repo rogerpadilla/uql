@@ -864,15 +864,16 @@ export abstract class AbstractQuerier implements Querier {
     const meta = getMeta(entity);
     await this.writeHeldReferences(entity, rows);
     fillOnFields(meta, rows, 'onInsert');
+    const write = async () => {
+      const inserted = await insert(rows);
+      await this.insertChildren(entity, rows);
+      return inserted;
+    };
+    if (!meta.policies?.length) {
+      return write();
+    }
     const held = this.guarded(entity, rows, 'insert');
-    return held(
-      async () => {
-        const inserted = await insert(rows);
-        await this.insertChildren(entity, rows);
-        return inserted;
-      },
-      () => rows.map((row) => idOf(meta, row)),
-    );
+    return held(write, () => rows.map((row) => idOf(meta, row)));
   }
 
   /**

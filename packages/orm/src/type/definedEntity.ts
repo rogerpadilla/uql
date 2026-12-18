@@ -1,4 +1,4 @@
-import type { Column, ColumnOptionsOf, ColumnValueOf, FilledOptions, NullOf } from './column.js';
+import type { Column, ColumnOptionsOf, ColumnValueOf, FilledOptions } from './column.js';
 import type {
   BrandNames,
   CheckSection,
@@ -64,7 +64,12 @@ type ReadRow<M> = {
   readonly [K in keyof M as IsEager<M[K]> extends true ? never : K]?: FieldValue<M[K]>;
 };
 
-type FieldValue<F> = F extends RelationAggregate<infer V> ? V : ColumnValueOf<F> | NullOf<ColumnOptionsOf<F>>;
+type FieldValue<F> =
+  F extends RelationAggregate<infer V>
+    ? V
+    : F extends Column<infer O, infer V>
+      ? V | (O extends { readonly nullable: true } ? null : never)
+      : never;
 
 type IsEager<F> =
   F extends RelationAggregate<unknown> ? true : ColumnOptionsOf<F> extends { readonly eager: false } ? false : true;

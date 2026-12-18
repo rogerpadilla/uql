@@ -122,9 +122,9 @@
     "@electric-sql/pglite-pgvector": "0.1.3",
     "@libsql/client": "^0.18.0",
     "@neondatabase/serverless": "^1.2.2",
-    "@nestjs/common": "^12.7.2",
-    "@nestjs/core": "^12.7.2",
-    "@nestjs/testing": "^12.7.2",
+    "@nestjs/common": "^12.7.3",
+    "@nestjs/core": "^12.7.3",
+    "@nestjs/testing": "^12.7.3",
     "@tursodatabase/database": "^0.8.4",
     "@tursodatabase/serverless": "^1.4.1",
     "@types/better-sqlite3": "^9.6.0",
@@ -136,13 +136,13 @@
     "express": "^5.3.0",
     "mariadb": "^3.5.6",
     "mongodb": "^7.10.1",
-    "mssql": "^12.8.8",
+    "mssql": "^12.8.9",
     "mysql2": "^3.27.0",
     "pg": "^8.23.1",
     "pg-query-stream": "^4.17.1",
     "rxjs": "^7.8.2",
     "sqlite-vec": "^0.1.9",
-    "ws": "^8.23.3"
+    "ws": "^8.23.4"
   },
   "author": "Roger Padilla",
   "repository": {

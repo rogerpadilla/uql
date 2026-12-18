@@ -915,11 +915,17 @@ export function codecOf(field: FieldMeta | undefined): FieldCodec | undefined {
   if (!field) {
     return undefined;
   }
-  const valued = valueFieldOf(field);
-  let codec = codecs.get(valued);
+  let codec = codecs.get(field);
   if (codec === undefined) {
-    codec = valued.of ? resolveCodec(valued.of, valued) : null;
-    codecs.set(valued, codec);
+    const valued = valueFieldOf(field);
+    codec = codecs.get(valued);
+    if (codec === undefined) {
+      codec = valued.of ? resolveCodec(valued.of, valued) : null;
+      codecs.set(valued, codec);
+    }
+    if (valued !== field) {
+      codecs.set(field, codec);
+    }
   }
   return codec ?? undefined;
 }
