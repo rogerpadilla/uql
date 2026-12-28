@@ -23,7 +23,7 @@ Repo-specific rules, read directly by Claude Code, Cursor and other agents. Gene
 - **A column default is a literal or an `SqlExpression`** at every layer, introspection included, never SQL held in a string.
 - **`strict` is the floor; `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes` stay off**, measured: both would be paid in `!` for distinctions nothing here draws. A consumer may set either, so `verify-dist` compiles the fixture under `exactOptionalPropertyTypes`, where a parameter property's `T | undefined` has to meet its interface, and again without `strictNullChecks`, where `?` and `!` read alike.
 - **Row-level security (RLS) holds alike in both enforcements**: the querier's (`policies: 'app'`, every engine) and the database's (`'native'`, the Postgres family). `POLICY_SIDES` alone says which row each statement holds a policy to, `$old` as found and `$new` as written, and drives scope, write checks, native DDL and `explainPolicies`. A policy fails closed: a missing context key reaches no row, and a key a policy does not take is refused. A policy feature lands in both, held by the shared querier suite and `nativePolicy.test.ts`. Design in [row-level-security.md](architecture/row-level-security.md).
-- **A public API change updates [`skills/uql-orm/SKILL.md`](skills/uql-orm/SKILL.md)** in the same change, where the skill shows or names it: it is what a user's coding agent writes UQL from.
+- **A public API change updates [the `uql-orm` skill](.agents/skills/uql-orm/SKILL.md)** in the same change, where the skill shows or names it: it is what a user's coding agent writes UQL from.
 
 ## Verifying a change
 

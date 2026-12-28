@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 "Release" means every step below, not just the bump.
 
-1. **Review**: run the `review` skill. Here a fix is pinned by exact SQL in a dialect spec, or cross-backend behaviour in the shared suite; a public API change updates `skills/uql-orm/SKILL.md`. `bun run check` needs the databases up (`docker compose up -d --wait`).
+1. **Review**: run the `review` skill. Here a fix is pinned by exact SQL in a dialect spec, or cross-backend behaviour in the shared suite; a public API change updates the [`uql-orm` skill](../uql-orm/SKILL.md). `bun run check` needs the databases up (`docker compose up -d --wait`).
 2. **Changelog**: compress the last entry to what users need, related bullets unified. Head it with the version the bump will produce, dated today.
 3. **Level**: semver since 1.0. **Patch** for fixes and changes to anything undocumented, **minor** for new API, **major** only when code written from the docs stops working, which is also what earns an upgrade-guide step; a `**Breaking:**` bullet only as the changelog header says. A caret takes every minor and patch (`^1.2.0` is `<2.0.0`), so both reach users unasked: never ship a documented break in either.
 4. **Commit** the change.
@@ -23,7 +23,7 @@ disable-model-invocation: true
 ## Gotchas
 
 - Run the two release commands apart: `release.patch` chains them, but `lerna version`'s prompt hangs a non-interactive shell, and a script's arguments reach only its last command.
-- A release touching only root files (`skills/`, `README.md`) gets "No changed packages to version": lerna watches `packages/` alone. Once `check` has passed, run `bunx lerna version patch --yes --force-publish=uql-orm`.
+- A release touching only root files (the `uql-orm` skill, `README.md`) gets "No changed packages to version": lerna watches `packages/` alone. Once `check` has passed, run `bunx lerna version patch --yes --force-publish=uql-orm`.
 - After the tag, never bump again: fix what failed and rerun that step alone (`release.finish`, `release.github`, `gh run rerun <id>`).
 - Never publish from a machine, `lerna publish` included; the packages refuse tokens.
 - The codemod gets no GitHub Release, so its bumps notify nobody who never installed it.

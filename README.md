@@ -137,7 +137,7 @@ UQL is stable: since [1.0](https://uql-orm.dev/blog/uql-1), a change that breaks
 
 Follow the [Quick Start](https://uql-orm.dev/getting-started), or [switch from](https://uql-orm.dev/switching-to-uql) Prisma, Drizzle, TypeORM or MikroORM. The [examples](https://github.com/rogerpadilla/uql/tree/main/examples) are runnable apps on Node, Bun, Next.js and Cloudflare D1, each checked in CI.
 
-Using a coding agent? The package ships a [skill](https://github.com/rogerpadilla/uql/blob/main/skills/uql-orm/SKILL.md) for it, and every docs page is Markdown: [set it up](https://uql-orm.dev/ai-agents).
+Using a coding agent? The package ships a [skill](https://github.com/rogerpadilla/uql/blob/main/.agents/skills/uql-orm/SKILL.md) for it, and every docs page is Markdown: [set it up](https://uql-orm.dev/ai-agents).
 
 Release notes live in [CHANGELOG.md](https://github.com/rogerpadilla/uql/blob/main/CHANGELOG.md), and the build order for what comes next in [architecture/roadmap.md](https://github.com/rogerpadilla/uql/blob/main/architecture/roadmap.md).
 
