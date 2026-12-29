@@ -1028,9 +1028,12 @@ export function isTable(entity: AbstractType<object>): boolean {
   return !meta.abstract && !queriedView(meta);
 }
 
-/** `maps` merged into one with no prototype, so a key a client sends reads a member or nothing, never one of `Object`'s. */
-function bareMap<T extends object>(...maps: readonly object[]): T {
-  return Object.assign(Object.create(null), ...maps);
+/**
+ * `own` over `base` with no prototype, so a key a client sends reads a member or nothing, never one of `Object`'s. Taken
+ * off a filled object: one created with none builds a small entity's insert slower on V8.
+ */
+function bareMap<T extends object>(base?: object, own?: object): T {
+  return Object.setPrototypeOf({ ...base, ...own }, null);
 }
 
 function emptyMeta<E>(entity: AbstractType<E>): EntityMeta<E> {

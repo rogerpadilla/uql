@@ -226,7 +226,7 @@ export abstract class AbstractDialect {
    */
   hostsWriteFilter<E>(entity: AbstractType<E>, where: QueryWhere<E> | undefined, opts?: StatementOptions): boolean {
     const meta = getMeta(entity);
-    return this.hostsInWrite(meta, this.scoped(meta, where ?? {}, opts));
+    return this.features.correlatedWrites === true || this.hostsInWrite(meta, this.scoped(meta, where ?? {}, opts));
   }
 
   private hostsInWrite<E>(meta: EntityMeta<E>, where: QueryWhere<E>): boolean {

@@ -2,6 +2,10 @@
 
 Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [1.1.1] - 2026-12-29
+
+- **Fixed (querier):** an insert, and a write to an entity with policies, are as fast as before 1.1.0.
+
 ## [1.1.0] - 2026-12-28
 
 Upgrade if you serve an API with fields hidden by `wire`, or hold rows with policies: both could be got past. Run a migration afterwards, which replaces the policies, checks, partial indexes and triggers whose SQL was wrong. Some queries that were quietly misread are now refused, by name: see the [upgrade guide](https://uql-orm.dev/upgrade-guide).
