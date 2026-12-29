@@ -139,6 +139,29 @@ class AggregateDoc {
   readonly laterTotal?: number;
 }
 
+/** A relation aggregate over a page whose order places its nulls. */
+@Entity()
+class PlacedDoc {
+  @Field(f.number().autoIncrement())
+  id?: number;
+  @Field(f.column('vector').nullable())
+  vec?: number[] | null;
+  @OneToMany(() => PlacedLine, { mappedBy: (line) => line.docId })
+  lines?: PlacedLine[];
+  @Computed((doc) => doc.lines.sum((line) => line.price, { $sort: { price: 'ascNullsLast' }, $limit: 1 }))
+  readonly cheapest?: number;
+}
+
+@Entity()
+class PlacedLine {
+  @Field(f.number().autoIncrement())
+  id?: number;
+  @Field(f.references(() => PlacedDoc).nullable())
+  docId?: number | null;
+  @Field(f.number().nullable())
+  price?: number | null;
+}
+
 /** The other arm of `computed`: SQL, which no document engine evaluates. */
 @Entity()
 class SqlComputedDoc {
@@ -1309,6 +1332,20 @@ class MongoDialectSpec implements Spec {
     });
   }
 
+  /** MongoDB holds one of each operator per field, so a second one spelled the same goes under a double `$not`. */
+  shouldHoldEveryOperatorSpelledAlike() {
+    const ends = { $regex: String.raw`z\z` };
+    expect(this.dialect.where(Item, { name: { $istartsWith: 'a', $endsWith: 'z' } })).toEqual({
+      name: { $regex: '^a', $options: 'i', $not: { $not: ends } },
+    });
+    expect(this.dialect.where(Item, { name: { $isNotNull: true, $ne: 'x' } })).toEqual({
+      name: { $ne: null, $not: { $not: { $ne: 'x' } } },
+    });
+    expect(this.dialect.where(Item, { name: { $startsWith: 'a', $endsWith: 'z', $not: { $eq: 'az' } } })).toEqual({
+      name: { $regex: '^a', $not: { $not: { $not: { $eq: 'az' }, ...ends } } },
+    });
+  }
+
   shouldTransformStringOperatorsToRegex() {
     expect(this.dialect.where(Item, { name: { $startsWith: 'abc' } })).toEqual({
       name: { $regex: '^abc' },
@@ -1666,7 +1703,7 @@ class MongoDialectSpec implements Spec {
           _id: 0,
           code: '$_id.code',
           total: 1,
-          distinctNames: { $size: '$distinctNames' },
+          distinctNames: { $size: { $setDifference: ['$distinctNames', [null]] } },
         },
       },
     ]);
@@ -1679,7 +1716,7 @@ class MongoDialectSpec implements Spec {
     });
     expect(stages).toEqual([
       { $group: { _id: null, distinctNames: { $addToSet: '$name' } } },
-      { $project: { _id: 0, distinctNames: { $size: '$distinctNames' } } },
+      { $project: { _id: 0, distinctNames: { $size: { $setDifference: ['$distinctNames', [null]] } } } },
     ]);
   }
 
@@ -2087,6 +2124,52 @@ class MongoDialectSpec implements Spec {
     expect(r5).toMatchObject({ $vectorSearch: { numCandidates: 50 } });
     const r20 = this.vectorStage(VectorNum, { vec: { $vector: [1, 2, 3] } }, undefined, 20);
     expect(r20).toMatchObject({ $vectorSearch: { numCandidates: 200 } });
+  }
+
+  /** `$vectorSearch` has no offset: it ranks the skipped rows too, and the pipeline then drops them. */
+  shouldSkipInsideAVectorSearch() {
+    const read = this.dialect.readPlan(PlacedDoc, { $sort: { vec: { $vector: [1, 2] } }, $skip: 10, $limit: 5 });
+    expect(read).toMatchObject({ pipeline: [{ $vectorSearch: { limit: 15, numCandidates: 150 } }, { $skip: 10 }] });
+  }
+
+  /** Atlas refuses fewer candidates than the rows it ranks, which the skipped ones add to. */
+  shouldExploreAsManyCandidatesAsAVectorSearchRanks() {
+    const $sort = { vec: { $vector: [1, 2] } };
+    const read = this.dialect.readPlan(PlacedDoc, { $sort, $skip: 10, $limit: 5, $candidates: 12 });
+    expect(read).toMatchObject({ pipeline: [{ $vectorSearch: { limit: 15, numCandidates: 15 } }, { $skip: 10 }] });
+  }
+
+  /** A relation aggregate a vector search selects is looked up after it, `$vectorSearch` having to come first. */
+  shouldReadARelationAggregateInAVectorSearch() {
+    const read = this.dialect.readPlan(PlacedDoc, {
+      $select: { cheapest: true },
+      $sort: { vec: { $vector: [1, 2] } },
+      $limit: 5,
+    });
+    expect(read).toMatchObject({
+      pipeline: [
+        { $vectorSearch: { limit: 5 } },
+        { $lookup: { from: 'PlacedLine' } },
+        { $addFields: { cheapest: expect.anything() } },
+        { $unset: ['_uql_rel_field_cheapest'] },
+        { $project: { cheapest: 1 } },
+      ],
+    });
+  }
+
+  /** The page a relation aggregate reads places its nulls as any ordering does, by a flag added before the `$sort`. */
+  shouldPlaceTheNullsOfARelationAggregatesPage() {
+    const [stage] = this.dialect.aggregationPipeline(PlacedDoc, { $select: { cheapest: true } });
+    expect(stage).toMatchObject({
+      $lookup: {
+        pipeline: [
+          { $addFields: { _uql_nulls_price: expect.anything() } },
+          { $sort: { _uql_nulls_price: 1, price: 1 } },
+          { $limit: 1 },
+          { $group: { _id: null } },
+        ],
+      },
+    });
   }
 
   /** Atlas rejects a `numCandidates` above 10000, which `limit * 10` reaches at a limit of 1001. */

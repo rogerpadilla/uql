@@ -23,6 +23,11 @@ class Preferences {
 }
 
 const dialect = new D1SqliteDialect();
+/** A statement naming parents and children binds two full lists, and its filters' values beside them. */
+it('should leave room beside two key lists in the bind budget', () => {
+  expect(2 * dialect.keyListCapacity(1)).toBeLessThan(dialect.maxBindValues - 10);
+});
+
 const keys = Array.from({ length: 40 }, (_, at) => `k${at}`);
 const wide = Object.fromEntries(keys.slice(0, 20).map((key, at) => [key, at]));
 

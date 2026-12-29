@@ -918,12 +918,12 @@ export abstract class AbstractSqlQuerierSpec implements Spec {
     );
     expect(this.execute).toHaveBeenNthCalledWith(
       6,
-      'DELETE FROM `ItemTag` WHERE `itemId` IN (?) AND `tagId` NOT IN (?, ?)',
+      'SELECT `itemId`, `tagId` FROM `ItemTag` WHERE `itemId` IN (?) AND `tagId` IN (?, ?)',
       [anyUuid, anyUuid, anyUuid],
     );
     expect(this.execute).toHaveBeenNthCalledWith(
       7,
-      'SELECT `id`, `itemId`, `tagId` FROM `ItemTag` WHERE `itemId` IN (?) AND `tagId` IN (?, ?)',
+      'DELETE FROM `ItemTag` WHERE `itemId` IN (?) AND `tagId` NOT IN (?, ?)',
       [anyUuid, anyUuid, anyUuid],
     );
     expect(this.execute).toHaveBeenNthCalledWith(
@@ -962,12 +962,12 @@ export abstract class AbstractSqlQuerierSpec implements Spec {
     // A tag naming only its key is a link, so nothing is written to `Tag`.
     expect(this.execute).toHaveBeenNthCalledWith(
       5,
-      'DELETE FROM `ItemTag` WHERE `itemId` IN (?) AND `tagId` NOT IN (?, ?)',
+      'SELECT `itemId`, `tagId` FROM `ItemTag` WHERE `itemId` IN (?) AND `tagId` IN (?, ?)',
       [anyUuid, '22', '33'],
     );
     expect(this.execute).toHaveBeenNthCalledWith(
       6,
-      'SELECT `id`, `itemId`, `tagId` FROM `ItemTag` WHERE `itemId` IN (?) AND `tagId` IN (?, ?)',
+      'DELETE FROM `ItemTag` WHERE `itemId` IN (?) AND `tagId` NOT IN (?, ?)',
       [anyUuid, '22', '33'],
     );
     expect(this.execute).toHaveBeenNthCalledWith(

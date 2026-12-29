@@ -634,13 +634,14 @@ export abstract class AbstractSqlDialect extends ReadSqlDialect implements SqlQu
     const row = Array.isArray(payload) ? payload[0] : payload;
     const assigned = foundRowAssigned(meta, q, row);
     const matched = new Set<string>([...meta.ids, ...conflict]);
+    const given = new Set<string>(filterFieldKeys(meta, row, 'onUpdate'));
     const entries =
       q.$update !== undefined
         ? scope === 'trigger'
           ? this.triggerUpdateEntries(meta, assigned)
           : this.updateEntries(meta, assigned)
         : this.updateEntries(meta, assigned, scope).flatMap(([key, value]): [string, unknown][] =>
-            matched.has(key) ? [] : [[key, Object.hasOwn(row, key) ? this.incoming(meta, key) : value]],
+            matched.has(key) ? [] : [[key, given.has(key) ? this.incoming(meta, key) : value]],
           );
     return this.assigning(meta, entries, conflict);
   }

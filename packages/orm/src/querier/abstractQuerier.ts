@@ -3,21 +3,10 @@ import { getMeta, idOf, namesEvery, namesKey, relationOf } from '../entity/index
 import { type KeyedRow, soleId, whyReadOnly } from '../entity/metadata/definition.js';
 import { assertOwnRows } from '../entity/metadata/lookup.js';
 import { normalizeScalarFieldSelection, isPagedQuery } from '../query/clauses.js';
-import { withDeleted, accessOf, deletionOf } from '../query/filters.js';
+import { withDeleted, accessOf, deletionOf, PAST_FILTERS } from '../query/filters.js';
 import { namesRows } from '../query/operators.js';
 import { asWhere, policyWhere } from '../query/policy.js';
-import {
-  childrenExcept,
-  childrenOf,
-  getRelationRequestSummary,
-  type KeyJoin,
-  keyJoins,
-  parentJoins,
-  pointAt,
-  parseRelationAtKey,
-  targetJoins,
-  holdsForeignKey,
-} from '../query/relationQuery.js';
+import { getRelationRequestSummary, parseRelationAtKey } from '../query/relationQuery.js';
 import { idOnlyQuery, keySet, whereAnd, whereIds, whereKeysIn, whereWith } from '../query/where.js';
 import { fillOnFields, foundRowAssigned, keepsFoundRow, cascadingRelations } from '../query/writtenRow.js';
 import type {
@@ -48,8 +37,6 @@ import type {
   QueryPopulate,
   QuerySearch,
   QueryWhere,
-  RelationKey,
-  RelationMeta,
   Type,
   UpdatePayload,
   UpdateWrite,
@@ -69,6 +56,7 @@ import {
   getKeys,
   hasKeys,
   isScalarId,
+  distinctRows,
   rowKey,
   runHooks,
   someKey,
@@ -80,6 +68,15 @@ import { guardRows } from './guardWrite.js';
 import { AS_STORED, heldTransitions, type HeldWrite, heldWrite } from './heldWrite.js';
 import { keysetRead } from './keyset.js';
 import { QuerierSession } from './querierSession.js';
+import {
+  deleteChildren,
+  insertChildren,
+  ownedRelations,
+  type RelatedRowsHost,
+  replaceChildren,
+  writeHeldReferences,
+  writesRelations,
+} from './relatedRows.js';
 
 /**
  * Refuses a nullish id, which would reduce to no filter at all, and a composite id missing a column,
@@ -300,37 +297,20 @@ function pickFields<E>(row: E, keys: readonly FieldKey<E>[]): Partial<E> {
   return picked;
 }
 
-/** A parent's id and the value it writes into one of its relations. */
-type RelationWrite<E> = { readonly id: EntityId<E>; readonly value: unknown };
-
-/** Whether any payload writes a relation it cascades to, which makes the write several statements. */
-function writesRelations<E>(meta: EntityMeta<E>, payloads: readonly object[]): boolean {
-  const keys = cascadingRelations(meta, 'persist');
-  return payloads.some((payload) => keys.some((key) => Object.hasOwn(payload, key)));
-}
-
 /**
  * Whether `row` names its key and carries nothing else: a link to a row its caller did not author, not a write. An
  * upsert of it would stamp `onUpdate` fields on a row never asked to change, and create one that was meant to exist.
  */
 function isReference<E>(meta: EntityMeta<E>, row: EntityWrite<E>): boolean {
-  return namesKey(meta, row) && !someKey(row, (key) => !meta.ids.some((idKey) => idKey === key));
+  return (
+    namesKey(meta, row) && !someKey(row, (key) => row[key] !== undefined && !meta.ids.some((idKey) => idKey === key))
+  );
 }
 
-/** The relations a write cascades to whose rows hold the parent's key: written after the parent, by its id. */
-function ownedRelations<E>(meta: EntityMeta<E>): RelationKey<E>[] {
-  return cascadingRelations(meta, 'persist').filter((relKey) => !holdsForeignKey(relationOf(meta, relKey)));
-}
+/** What an upsert finds rows by their key with: past every filter, since a unique key is, held to an update's policies. */
+const UPDATING_BY_KEY: StatementOptions = { ...PAST_FILTERS, access: 'update' };
 
-/** A relation's value as the rows it lists: a to-many's list, a to-one's row, none for `null`. */
-function listedRows(value: unknown): object[] {
-  return value == null ? [] : Array.isArray(value) ? value : [value as object];
-}
-
-/**
- * What an upsert or a restore reads and updates rows with: soft-deleted ones too, since a key holds across both, held
- * to the policies an update is.
- */
+/** What a restore updates rows with: soft-deleted ones too, held to the policies an update is. */
 const UPDATING_DELETED: StatementOptions = { ...withDeleted(), access: 'update' };
 
 /** Base class for all database queriers. */
@@ -695,7 +675,7 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
   /**
    * The rows `ids` names, in their order, each with only the fields `keys` names: {@link AS_STORED}, as the statement
    * that wrote them would report them, whatever a filter or a policy now says of them. `opts` reads those a write may
-   * have found and left as they were, which its caller sees as any read of theirs would.
+   * have found and left as they were, which its caller sees only where a policy lets them.
    */
   private async readBack<E extends object>(
     entity: Type<E>,
@@ -741,11 +721,11 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
     insert: (rows: EntityData<E>[]) => Promise<T[]>,
   ): Promise<T[]> {
     const meta = getMeta(entity);
-    await this.writeHeldReferences(entity, rows);
+    await writeHeldReferences(this.related, entity, rows);
     fillOnFields(meta, rows, 'onInsert');
     const inserted = meta.policies?.length ? await this.insertHeld(entity, rows, insert) : await insert(rows);
     // After the rows are held to their policies, so none is let in by its own children.
-    await this.insertChildren(entity, rows);
+    await insertChildren(this.related, entity, rows);
     return inserted;
   }
 
@@ -963,7 +943,7 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
   ): Promise<number> {
     const meta = getMeta(entity);
     const held = await this.prepareUpdate(entity, row);
-    const relKeys = ownedRelations(meta).filter((key) => Object.hasOwn(row, key));
+    const relKeys = ownedRelations(meta).filter((key) => row[key] !== undefined);
     if (lockKey) {
       return this.updateVersioned(entity, q, row, opts, lockKey, held, !!relKeys.length);
     }
@@ -980,7 +960,7 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
       );
       // After the rows are held to their policies, so none is let through by its own children.
       for (const relKey of relKeys) {
-        await this.replaceChildren(entity, relKey, ids, row[relKey]);
+        await replaceChildren(this.related, entity, relKey, ids, row[relKey]);
       }
       return changes;
     });
@@ -1047,7 +1027,7 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
    */
   private async prepareUpdate<E extends object>(entity: Type<E>, row: UpdatePayload<E>): Promise<HeldWrite<E>> {
     const meta = getMeta(entity);
-    await this.writeHeldReferences(entity, [row]);
+    await writeHeldReferences(this.related, entity, [row]);
     fillOnFields(meta, [row], 'onUpdate');
     return this.guarded(entity, [row], 'update');
   }
@@ -1062,6 +1042,19 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
     opts: StatementOptions | undefined,
   ): boolean {
     return isPagedQuery(q) || !this.dialect.hostsWriteFilter(entity, q.$where, opts);
+  }
+
+  #related?: RelatedRowsHost;
+
+  private get related(): RelatedRowsHost {
+    return (this.#related ??= {
+      querier: this,
+      keyLists: (rows, keyCount) => this.keyLists(rows, keyCount),
+      read: (entity, $where, keys) => {
+        const $select = Object.fromEntries(keys.map((key) => [key, true]));
+        return this.internalFindMany(entity, { $select, $where });
+      },
+    });
   }
 
   /** `rows` in lists of as many as one statement names by `keyCount` keys. */
@@ -1227,7 +1220,7 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
             }),
           ),
         opts,
-        keepsFoundRow(q) || q.$where ? withDeleted() : AS_STORED,
+        keepsFoundRow(q) || q.$where ? PAST_FILTERS : AS_STORED,
       );
     }
     return this.atomically(() =>
@@ -1390,7 +1383,7 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
   }
 
   /**
-   * An upsert as a read, then writes: the rows the conflict names are read through the filters, those found update
+   * An upsert as a read, then writes: the rows the conflict names are read through the policies, those found update
    * by id as `updateOne` does, a versioned one at its version, and the rest insert, so either branch writes its
    * relations and a policied row stays its tenant's. Inside a transaction a found row is held until the write, and
    * a row inserted concurrently fails on its key. See architecture/row-level-security.md.
@@ -1410,7 +1403,7 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
           continue;
         }
         const $where = q.$where ? whereAnd(whereIds(meta, id), [q.$where]) : whereIds(meta, id);
-        await this.updateRows(entity, { $where }, foundRowAssigned(meta, q, row), UPDATING_DELETED, meta.version).catch(
+        await this.updateRows(entity, { $where }, foundRowAssigned(meta, q, row), UPDATING_BY_KEY, meta.version).catch(
           (error: unknown) => {
             // Still at its version, so its `$where` excluded it: kept, as an unversioned row is.
             if (q.$where && error instanceof UqlOptimisticLockError && error.actual === error.expected) {
@@ -1579,7 +1572,7 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
       const changes = await this.writeHeld(entity, held, ids, async (batch) => {
         // Children first: they hold the foreign key, which a schema without `ON DELETE CASCADE` enforces.
         if (cascades) {
-          await this.deleteChildren(entity, batch, cascading);
+          await deleteChildren(this.related, entity, batch, cascading);
         }
         const deleted = await this.internalDeleteMany(
           entity,
@@ -1685,214 +1678,6 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
     );
   }
 
-  /**
-   * Writes the target of each to-one `rows` hold the key of, and points each row at its own: a row naming
-   * only its key is a link and writes nothing, any other saves as `saveMany` does, and `null` clears the key.
-   */
-  private async writeHeldReferences<E extends object>(
-    entity: Type<E>,
-    rows: readonly UpdatePayload<E>[],
-  ): Promise<void> {
-    const meta = getMeta(entity);
-    for (const relKey of cascadingRelations(meta, 'persist')) {
-      const relOpts = relationOf(meta, relKey);
-      const holding = rows.filter((row) => row[relKey] !== undefined);
-      if (!holdsForeignKey(relOpts) || !holding.length) {
-        continue;
-      }
-      const relMeta = getMeta(relOpts.entity());
-      const pointing = holding.flatMap((row) => listedRows(row[relKey]).map((target) => ({ row, target })));
-      const ids = await this.saveMany(
-        relOpts.entity(),
-        pointing.map(({ target }) => target),
-      );
-      const columns = (target: Record<string, unknown>) =>
-        Object.fromEntries(relOpts.references.map(({ local, foreign }) => [local, target[foreign] ?? null]));
-      for (const row of holding) {
-        Object.assign(row, columns({}));
-      }
-      pointing.forEach(({ row, target }, index) => {
-        Object.assign(row, columns({ ...target, ...whereIds(relMeta, ids[index]) }));
-      });
-    }
-  }
-
-  /** Writes each inserted row's children, one set of statements per relation whatever the number of rows. */
-  private async insertChildren<E extends object>(entity: Type<E>, rows: EntityData<E>[]): Promise<void> {
-    const meta = getMeta(entity);
-    for (const relKey of ownedRelations(meta)) {
-      const writes = rows.flatMap((row) => (row[relKey] == null ? [] : [{ id: idOf(meta, row), value: row[relKey] }]));
-      if (writes.length) {
-        await this.saveChildren(entity, relKey, writes);
-      }
-    }
-  }
-
-  /**
-   * Makes `value` the children of each parent `ids` names, which it owns: the rows it lists are saved,
-   * keeping what each does not write, and the parent's other children (a junction's other links) go. Inside
-   * the transaction the update holds.
-   */
-  private async replaceChildren<E extends object>(
-    entity: Type<E>,
-    relKey: RelationKey<E>,
-    ids: EntityId<E>[],
-    value: unknown,
-  ): Promise<void> {
-    const relOpts = relationOf(getMeta(entity), relKey);
-    await (relOpts.through
-      ? this.replaceLinks(entity, relOpts, relOpts.through(), ids, listedRows(value))
-      : this.replaceOwned(entity, relKey, relOpts, ids, value));
-  }
-
-  /** A many-to-many's links: the targets are saved, the parent's links to any other go, and the missing ones are added. */
-  private async replaceLinks<E extends object>(
-    entity: Type<E>,
-    relOpts: RelationMeta,
-    holder: Type<object>,
-    ids: EntityId<E>[],
-    listed: readonly object[],
-  ): Promise<void> {
-    const keyCount = getMeta(entity).ids.length;
-    const parents = parentJoins(relOpts, keyCount);
-    const targets = targetJoins(relOpts, keyCount);
-    const targetIds = await this.saveMany(relOpts.entity(), listed);
-    await this.deleteUnlisted(holder, parents, ids, targets, targetIds, { hardDelete: true });
-    const isLinked = await this.whichListed(holder, parents, ids, targets, targetIds);
-    const links = ids.flatMap((id) =>
-      targetIds.map((targetId) => ({ ...pointAt(parents, id), ...pointAt(targets, targetId) })),
-    );
-    await this.insertMany(
-      holder,
-      links.filter((link) => !isLinked(link)),
-    );
-  }
-
-  /** The rows a parent owns: those it does not list go, and the listed ones are saved pointing at it. */
-  private async replaceOwned<E extends object>(
-    entity: Type<E>,
-    relKey: RelationKey<E>,
-    relOpts: RelationMeta,
-    ids: EntityId<E>[],
-    value: unknown,
-  ): Promise<void> {
-    const keyCount = getMeta(entity).ids.length;
-    const relEntity = relOpts.entity();
-    const relMeta = getMeta(relEntity);
-    const parents = parentJoins(relOpts, keyCount);
-    const keptIds = listedRows(value)
-      .filter((row) => namesKey(relMeta, row))
-      .map((row) => idOf(relMeta, row));
-    await this.deleteUnlisted(relEntity, parents, ids, keyJoins(relMeta.ids), keptIds);
-    await this.saveChildren(
-      entity,
-      relKey,
-      ids.map((id) => ({ id, value })),
-    );
-  }
-
-  /**
-   * Deletes the rows of `holder` hanging by `parents` off those `ids` names, but the ones `listed` names by `members`.
-   * A list past what one statement binds cannot be split under a `NOT IN`, so its rows are read, and those it misses
-   * deleted: the database compares every key, since one spelled another way in JavaScript would lose its row.
-   */
-  private async deleteUnlisted(
-    holder: Type<object>,
-    parents: readonly KeyJoin[],
-    ids: readonly unknown[],
-    members: readonly KeyJoin[],
-    listed: readonly unknown[],
-    opts?: QueryOptions,
-  ): Promise<void> {
-    if (listed.length <= this.dialect.keyListCapacity(members.length)) {
-      const except = listed.length ? [childrenExcept(members, listed)] : [];
-      // Apart under `$and`: a child keyed by its parent's key names one column in both.
-      await this.writeBatches(ids, parents.length, (batch) =>
-        this.deleteMany(holder, { $where: { $and: [childrenOf(parents, batch), ...except] } }, opts),
-      );
-      return;
-    }
-    const columns = [...parents, ...members].map(({ column }) => column);
-    const isListed = await this.whichListed(holder, parents, ids, members, listed);
-    for (const batch of this.keyLists(ids, parents.length)) {
-      const rows = await this.internalFindMany(holder, { $where: childrenOf(parents, batch) });
-      const gone = rows.filter((row) => !isListed(row));
-      await this.writeBatches(gone, columns.length, (some) =>
-        this.deleteMany(holder, { $where: childrenOf(keyJoins(columns), some) }, opts),
-      );
-    }
-  }
-
-  /** Tells the rows of `holder` hanging by `parents` off those `ids` names that `listed` names by `members`, as stored. */
-  private async whichListed(
-    holder: Type<object>,
-    parents: readonly KeyJoin[],
-    ids: readonly unknown[],
-    members: readonly KeyJoin[],
-    listed: readonly unknown[],
-  ): Promise<(row: object) => boolean> {
-    const columns = [...parents, ...members].map(({ column }) => column);
-    const keys = new Set<string>();
-    for (const batch of this.keyLists(ids, parents.length)) {
-      for (const some of this.keyLists(listed, members.length)) {
-        const $where = { $and: [childrenOf(parents, batch), childrenOf(members, some)] };
-        (await this.internalFindMany(holder, { $where })).forEach((row) => keys.add(rowKey(row, columns)));
-      }
-    }
-    return (row) => keys.has(rowKey(row, columns));
-  }
-
-  /** Writes each parent's children: rows pointed at their parent, or targets linked through the junction. */
-  private async saveChildren<E extends object>(
-    entity: Type<E>,
-    relKey: RelationKey<E>,
-    writes: readonly RelationWrite<E>[],
-  ): Promise<void> {
-    const meta = getMeta(entity);
-    const relOpts = relationOf(meta, relKey);
-    const parents = parentJoins(relOpts, meta.ids.length);
-    // Each parent gets its own copies, so a row listed for two parents is written twice.
-    const children = writes.flatMap(({ id, value }) => listedRows(value).map((row) => ({ id, row })));
-    if (!children.length) {
-      return;
-    }
-    if (!relOpts.through) {
-      await this.saveMany(
-        relOpts.entity(),
-        children.map(({ id, row }) => ({ ...row, ...pointAt(parents, id) })),
-      );
-      return;
-    }
-    const targetIds = await this.saveMany(
-      relOpts.entity(),
-      children.map(({ row }) => row),
-    );
-    const targets = targetJoins(relOpts, meta.ids.length);
-    await this.insertMany(
-      relOpts.through(),
-      children.map(({ id }, index) => ({ ...pointAt(parents, id), ...pointAt(targets, targetIds[index]) })),
-    );
-  }
-
-  /**
-   * Deletes the children of the parents `ids` names, as the parents go: a hard delete takes them all, a soft
-   * delete stamps those that can be stamped and keeps the rest, junction links included, for a restore.
-   * `EntityId` because a settled composite row is an object, which {@link childrenOf} reads each foreign key column out of.
-   */
-  private async deleteChildren<E extends object>(entity: Type<E>, ids: EntityId<E>[], opts: StatementOptions) {
-    const meta = getMeta(entity);
-    const soft = deletionOf(meta, opts).stamp !== undefined;
-    for (const relKey of cascadingRelations(meta, 'delete')) {
-      const relOpts = relationOf(meta, relKey);
-      const target = relOpts.through ? relOpts.through() : relOpts.entity();
-      if (soft && !getMeta(target).softDelete) {
-        continue;
-      }
-      const $where = childrenOf(parentJoins(relOpts, meta.ids.length), ids);
-      await this.deleteMany(target, { $where }, { ...opts, hardDelete: !soft });
-    }
-  }
-
   /** Whether anything at all - a global listener or the entity itself - handles `event`. */
   private hasHook<E extends object>(entity: Type<E>, event: HookEvent): boolean {
     return (
@@ -1936,7 +1721,7 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
 
   /**
    * The row each of `rows` matches on the columns an upsert matches on, each naming every one, with `select`,
-   * soft-deleted rows included since a unique key holds across both, held as {@link readForWrite} holds its rows. One
+   * those a filter hides included since a unique key holds across both, held as {@link readForWrite} holds its rows. One
    * no row matches, or two do, reads none, since a missing row is honest where a guessed one is not.
    */
   private async rowsByConflict<E extends object>(
@@ -1946,10 +1731,10 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
     select: readonly FieldKey<E>[],
   ): Promise<(E | undefined)[]> {
     const keys = getKeys(conflictKeys);
-    const distinct = [...new Map(rows.map((row) => [rowKey(row, keys), row])).values()];
+    const distinct = distinctRows(rows, keys);
     const byConflict = new Map<string, E | undefined>();
     for (const q of this.keyedReads(keys, distinct, [...new Set([...select, ...keys])])) {
-      for (const row of await this.readForWrite(entity, q, UPDATING_DELETED)) {
+      for (const row of await this.readForWrite(entity, q, UPDATING_BY_KEY)) {
         const key = rowKey(row, keys);
         byConflict.set(key, byConflict.has(key) ? undefined : row);
       }

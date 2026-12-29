@@ -17,7 +17,7 @@ import { type CallbackKey, fieldKeys, isDatabaseWritten, isWrittenOn } from '../
 import { getKeys, isRecord, omitKeys, someKey } from '../util/object.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 
-/** The keys of `payload` a write persists as columns. */
+/** The keys of `payload` a write persists as columns. One holding `undefined` is left out, as the write's guard reads it. */
 export function filterFieldKeys<E>(
   meta: EntityMeta<E>,
   payload: EntityData<E> | UpdatePayload<E>,
@@ -25,7 +25,7 @@ export function filterFieldKeys<E>(
 ): FieldKey<E>[] {
   return getKeys(payload).filter((key) => {
     const fieldOpts = findField(meta, key);
-    return fieldOpts && isWrittenOn(fieldOpts, callbackKey);
+    return fieldOpts && payload[key] !== undefined && isWrittenOn(fieldOpts, callbackKey);
   });
 }
 
@@ -129,7 +129,7 @@ export function fillOnFields<E, R extends EntityData<E> | UpdatePayload<E>>(
 }
 
 /** The fields `callbackKey` fills where the caller left them unset. By presence: `onInsert: 0` is a value meant. */
-function filledKeys<E>(meta: EntityMeta<E>, callbackKey: CallbackKey): FieldKey<E>[] {
+export function filledKeys<E>(meta: EntityMeta<E>, callbackKey: CallbackKey): FieldKey<E>[] {
   return fieldKeys(meta, (field) => field[callbackKey] !== undefined);
 }
 

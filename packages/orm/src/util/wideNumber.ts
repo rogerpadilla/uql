@@ -30,15 +30,8 @@ export function parseBigInt(value: string | number): bigint | undefined {
  * One argument, so it maps rows as is.
  */
 export function decodeBigInts(row: RawRow): RawRow {
-  return decodeBigIntsExcept(row, () => false);
-}
-
-/** {@link decodeBigInts}, keeping the cells `exact` names: what MongoDB reads a `BigInt` field into. */
-export function decodeBigIntsExcept(row: RawRow, exact: (key: string) => boolean): RawRow {
   for (const key in row) {
-    if (!exact(key)) {
-      row[key] = decodeBigIntsIn(row[key]);
-    }
+    row[key] = decodeBigIntsIn(row[key]);
   }
   return row;
 }

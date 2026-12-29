@@ -231,7 +231,7 @@ export class Invoice {
 await withContext({ tenantId: 42, userId: 'u1' }, () => pool.findMany(Invoice, {}));
 ```
 
-- A filter is on unless `default: false`. A `$where` naming its field wins over it. Per call, the options argument takes `{ filters: false }`, `{ filters: { softDelete: false } }` or `{ filters: { active: true } }`.
+- A filter is on unless `default: false`. It holds beside a `$where` on its own field too; only `softDelete` gives way to one, so `{ deletedAt: { $ne: null } }` lists deleted rows. An upsert finds its row past every filter, and deleting a parent takes the children a filter hides. Per call, the options argument takes `{ filters: false }`, `{ filters: { softDelete: false } }` or `{ filters: { active: true } }`.
 - `.softDelete()` on one field turns a delete into a stamp (`new Date()`, or the value or callback given), and registers a `softDelete` filter hiding stamped rows. `withDeleted()` as the options reads both; `restoreOneById` and `restoreMany` undo it; `{ hardDelete: true }` removes rows for good. A restore does not cascade.
 - A filter's `where` may read the context as data, `{ authorId: $context.userId }`, and is skipped where the context lacks a key it reads; or it may be a function of the context `withContext(ctx, fn)` sets, which follows `await`, `Promise.all` and transactions but not emitters, timers or queues: wrap those callbacks with `captureContext()`.
 - `.tenant()` on one column makes it the row's tenant, read off `$context.tenantId` (`.tenant($context.orgId)` names another, which must hold the column's type): every statement is held to it, and an insert leaving it out is given it.
@@ -278,7 +278,7 @@ const users = await pool.findMany(User, {
 - Full-text: `$where: { $text: { $value: 'wireless keyboard' } }` searches the entity's fulltext index; `$fields: { title: true }` narrows the columns (MongoDB searches its whole index, so there it names every field or is left out) and `$config: 'simple'` sets the language. `$sort: { $text: 'desc' }` ranks by relevance, and `{ $text: { $project: 'rank' } }` also returns the score as `rank`.
 - Vectors: `$sort: { embedding: { $vector: v } }` with a `$limit` returns the nearest; `$where: { embedding: { $near: { $vector: v, $lt: 0.35 } } }` keeps only close rows; `$distance: 'cosine' | 'l2' | 'inner' | 'l1'` overrides the field's metric, `$project: 'distance'` in `$sort` returns it, and `$candidates` tunes ANN recall.
 - An operator compares a field with another column of the row wherever it takes a value: `const rate = refs(Rate); pool.findMany(Rate, { $where: { effectiveTo: { $gt: rate.effectiveFrom } } })`. A check's refs work the same. A JSON path compared with a ref reads as that column's type. A ref of another entity than the one queried is refused: in raw SQL, read it off its own alias, `refs(Other, 'o')`.
-- An `undefined` anywhere in `$where` throws. Leave the key out to skip the filter (`...(email && { email })`), or name `null`.
+- An `undefined` anywhere in `$where` throws. Leave the key out to skip the filter (`...(email && { email })`), or name `null`. In a payload it is a key left out: only `null`, or `[]` for a list, clears.
 - On SQL, `$ne`, `$nin`, `$not` and `$nor` drop NULL rows, where MongoDB keeps them. To keep them, name NULL: `{ $or: [{ col: { $ne: 'a' } }, { col: null }] }`.
 
 ### Writes

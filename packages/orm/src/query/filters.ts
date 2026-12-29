@@ -11,9 +11,8 @@ import {
   SOFT_DELETE_FILTER,
   type StatementOptions,
 } from '../type/index.js';
-import { getKeys } from '../util/object.util.js';
 import { asWhere, conjuncts, policyWhere, withContextValues } from './policy.js';
-import { whereAnd } from './where.js';
+import { sharesKey, whereAnd, whereBoth } from './where.js';
 import { getFieldCallbackValue } from './writtenRow.js';
 
 /**
@@ -28,22 +27,26 @@ export function withDeleted(opts: QueryOptions = {}): QueryOptions {
   return { ...opts, filters: filters === false ? false : { ...filters, [SOFT_DELETE_FILTER]: false } };
 }
 
-/** `$where` with the entity's active filters merged in, a filter yielding to a `$where` on its key. */
+/** Reaches rows by a key, which holds whatever a filter hides. Policies are no filters, and still hold. */
+export const PAST_FILTERS: StatementOptions = { filters: false };
+
+/**
+ * `$where` with the entity's active filters ANDed in. The soft-delete one alone gives way to a `$where` naming its field,
+ * which is how a client, with no options to pass, lists deleted rows.
+ */
 export function mergeFilters<E>(meta: EntityMeta<E>, whereMap: QueryWhere<E>, opts?: StatementOptions): QueryWhere<E> {
   if (!meta.filters) {
     return whereMap;
   }
-  const result: Record<string, unknown> = { ...whereMap };
+  let held = whereMap;
   for (const [name, filter] of Object.entries(meta.filters)) {
     const active = opts?.filters !== false && (opts?.filters?.[name] ?? filter.default !== false);
-    const condition: Record<string, unknown> = (active && filterCondition(filter)) || {};
-    for (const key of getKeys(condition)) {
-      if (result[key] === undefined) {
-        result[key] = condition[key];
-      }
+    const condition = active ? filterCondition(filter) : undefined;
+    if (condition && !(name === SOFT_DELETE_FILTER && sharesKey(whereMap, condition))) {
+      held = whereBoth(held, condition);
     }
   }
-  return result as QueryWhere<E>;
+  return held;
 }
 
 /** A filter's condition under the ambient context, `undefined` where it reads what the context lacks, which skips it. */

@@ -13,10 +13,10 @@ import type {
 import { AGGREGATE_VALUE_ALIAS } from '../dialect/aliases.js';
 import { getMeta, soleIdOf } from '../entity/index.js';
 import { AbstractQuerier } from '../querier/index.js';
-import { withDeleted, deletionOf } from '../query/filters.js';
+import { deletionOf, PAST_FILTERS } from '../query/filters.js';
 import { hasRequiredJoin } from '../query/queryJoins.js';
 import { foundRowWhere } from '../query/where.js';
-import { foundRowAssigned, keepsFoundRow } from '../query/writtenRow.js';
+import { filledKeys, foundRowAssigned, keepsFoundRow } from '../query/writtenRow.js';
 import type {
   EntityData,
   EntityMeta,
@@ -171,6 +171,9 @@ export class MongodbQuerier extends AbstractQuerier implements MongoQuerier {
     opts?: StatementOptions,
   ): Promise<RawRow[]> {
     const pipeline = this.dialect.buildAggregateStages(entity, q, opts);
+    if (asksForNoRows(q)) {
+      return [];
+    }
     const rows = await this.execute('internalAggregate', (session) =>
       this.aggregateRows(entity, pipeline, session).toArray(),
     );
@@ -285,9 +288,9 @@ export class MongodbQuerier extends AbstractQuerier implements MongoQuerier {
   }
 
   /**
-   * What an upsert writes, as SQL's does: a found document takes the payload and the `onUpdate` fills, and only
-   * an inserted one the `onInsert` fills and the key, which is immutable, so in `$set` it would refuse every match.
-   * Updating a found document `apart`, it writes only an inserted one.
+   * What an upsert writes in one operation: a found document takes the payload, and only an inserted one the
+   * `onInsert` fills and the key, which is immutable, so in `$set` it would refuse every match. Updating a found
+   * document `apart`, as an entity with an `onUpdate` fill always does, it writes only an inserted one.
    */
   private upsertUpdate<E extends Document>(meta: EntityMeta<E>, payload: E, apart: boolean): UpdateFilter<E> {
     const inserted: Document = this.dialect.getPersistable(meta, clone(payload), 'onInsert');
@@ -296,7 +299,7 @@ export class MongodbQuerier extends AbstractQuerier implements MongoQuerier {
       update['$setOnInsert'] = inserted;
       return update;
     }
-    const updated: Document = this.dialect.getPersistable(meta, clone(payload), 'onUpdate');
+    const updated: Document = this.dialect.getPersistable(meta, payload, 'onUpdate');
     const insertOnly = Object.fromEntries(Object.entries(inserted).filter(([column]) => !(column in updated)));
     if (hasKeys(updated)) {
       update['$set'] = updated;
@@ -314,15 +317,17 @@ export class MongodbQuerier extends AbstractQuerier implements MongoQuerier {
   ): Promise<(WrittenId<E> | undefined)[]> {
     refuseTriggers(entity);
     // A found document is updated apart from the insert when the upsert names an `$update`, its own or `false`, as
-    // `$setOnInsert` and `$inc` on one field conflict in one operation, or a `$where`. The two batches are not atomic
-    // on their own: a transaction the caller opens makes them so.
-    const apart = q.$update !== undefined || q.$where !== undefined;
+    // `$setOnInsert` and `$inc` on one field conflict in one operation, or a `$where`, or where an `onUpdate` fills a
+    // field, which `$set` would write into an inserted one too. The two batches are not atomic on their own: a
+    // transaction the caller opens makes them so.
     const meta = getMeta(entity);
+    const fillsFound = filledKeys(meta, 'onUpdate').length > 0;
+    const apart = fillsFound || q.$update !== undefined || q.$where !== undefined;
     const { $conflict } = q;
-    // A soft-deleted document conflicts as any other does, its unique key holding across both.
+    // A document a filter hides, a soft-deleted one included, conflicts as any other does: its unique key holds across both.
     const upserts = payload.map((row): AnyBulkWriteOperation<E> => ({
       updateOne: {
-        filter: this.dialect.where(entity, foundRowWhere({ $conflict }, row), withDeleted()),
+        filter: this.dialect.where(entity, foundRowWhere({ $conflict }, row), PAST_FILTERS),
         update: this.upsertUpdate(meta, row, apart),
         upsert: true,
       },
@@ -344,7 +349,7 @@ export class MongodbQuerier extends AbstractQuerier implements MongoQuerier {
               entity,
               foundRowWhere(q, row),
               foundRowAssigned(meta, q, row),
-              withDeleted(),
+              PAST_FILTERS,
             );
             return updateOne.update.length ? [{ updateOne }] : [];
           })

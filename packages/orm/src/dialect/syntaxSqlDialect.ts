@@ -118,9 +118,9 @@ export abstract class SyntaxSqlDialect extends VectorSqlDialect {
   /** The most rows one `INSERT ... VALUES` takes, which a narrow row can reach before the bind budget. */
   readonly maxInsertRows: number = Infinity;
 
-  /** Half the bind budget, the rest left to the statement around the list. */
+  /** A third of the bind budget: a statement may name parents and children by a list each, beside its own values. */
   override keyListCapacity(keyCount: number): number {
-    return Math.max(1, Math.floor(this.maxBindValues / 2 / keyCount));
+    return Math.max(1, Math.floor(this.maxBindValues / 3 / keyCount));
   }
 
   /**

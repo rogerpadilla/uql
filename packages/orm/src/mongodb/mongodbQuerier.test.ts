@@ -8,6 +8,7 @@ import {
   DefaultedKey,
   MeasureUnitCategory,
   mongoUri,
+  Parcel,
   Profile,
   TypedRow,
   User,
@@ -78,6 +79,20 @@ class MongodbQuerierIt extends AbstractQuerierIt<MongodbQuerier> {
 
   protected override nestedTransactionError(): string {
     return 'MongoDB has no savepoint to nest a transaction in another';
+  }
+
+  /** Placing the nulls of a `$distinct` read adds no key to its rows. */
+  async shouldPlaceTheNullsOfDistinctRows() {
+    await this.querier.insertMany(Parcel, [{ content: null }, { content: 'a' }, { content: 'a' }]);
+
+    const rows = await this.querier.findMany(Parcel, {
+      $select: { content: true },
+      $distinct: true,
+      $sort: { content: 'ascNullsLast' },
+    });
+
+    expect(rows.map((row) => Object.keys(row))).toEqual([['content'], ['content']]);
+    expect(rows.map((row) => row.content ?? 'null')).toEqual(['a', 'null']);
   }
 
   async shouldStoreWhatAnInsertLeavesOutAsSqlDoes() {

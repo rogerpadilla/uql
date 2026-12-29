@@ -61,6 +61,18 @@ it('should disable one filter by name, and force-enable a default-off one', () =
   expect(applied({}, { filters: { active: true } })).toEqual({ status: 'active', deletedAt: null });
 });
 
+it('should hold two filters on one field', () => {
+  expect(applied({}, { filters: { active: true, recent: true } })).toEqual({
+    status: 'new',
+    $and: [{ status: 'active' }],
+    deletedAt: null,
+  });
+});
+
+it('should let a $where on the soft-delete field read deleted rows, the one filter that gives way', () => {
+  expect(applied({ deletedAt: { $ne: null } })).toEqual({ deletedAt: { $ne: null } });
+});
+
 it('should resolve thunk conditions', () => {
   expect(applied({}, { filters: { recent: true } })).toEqual({ status: 'new', deletedAt: null });
 });
@@ -101,10 +113,10 @@ describe('a filter reading the context as data', () => {
     });
   });
 
-  it('should yield to a $where on its field, as a filter does', () => {
+  it('should hold beside a $where on its field', () => {
     expect(withContext({ authorNo: 7, orgId: 2 }, () => applyFilters(meta, { ownerId: 1 }))).toEqual({
       ownerId: 1,
-      $or: [{ id: { $gt: 2 } }],
+      $and: [{ ownerId: 7, $or: [{ id: { $gt: 2 } }] }],
     });
   });
 

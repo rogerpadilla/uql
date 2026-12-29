@@ -12,8 +12,12 @@ import {
   ClosingNote,
   GuardedAuthor,
   GuardedNote,
+  Booking,
   InviteClub,
   Crate,
+  Desk,
+  DeskLabel,
+  DeskDraft,
   FiledNote,
   Seal,
   InviteMember,
@@ -65,6 +69,8 @@ import type {
   QueryKeyset,
   QuerySearch,
   QueryWhere,
+  QueryUpsert,
+  QueryWhereFieldValue,
   Type,
 } from '../type/index.js';
 import { refs } from '../util/index.js';
@@ -913,6 +919,35 @@ export abstract class AbstractQuerierIt<
     expect((await this.querier.findOneById(Parcel, id!, { $where: { id: { $ne: other! } } }))?.content).toBe('a');
   }
 
+  /** Every operator on a field holds, however an engine spells each: none stands in for another. */
+  async shouldHoldAFieldToEveryOperatorOnIt() {
+    await this.querier.insertMany(Parcel, [{ content: 'ab' }, { content: 'az' }, { content: 'bz' }, { content: null }]);
+    const matching = (content: QueryWhereFieldValue<Parcel['content']>) => this.parcelContents({ content });
+
+    expect(await matching({ $startsWith: 'a', $endsWith: 'z' })).toEqual(['az']);
+    expect(await matching({ $startsWith: 'a', $includes: 'z', $endsWith: 'z' })).toEqual(['az']);
+    expect(await matching({ $isNotNull: true, $ne: 'az' })).toEqual(['ab', 'bz']);
+    expect(await matching({ $gte: 'az', $between: ['aa', 'zz'] })).toEqual(['az', 'bz']);
+    expect(await matching({ $not: { $startsWith: 'a', $endsWith: 'z' }, $isNotNull: true })).toEqual(['ab', 'bz']);
+    expect(await matching({ $startsWith: 'a', $endsWith: 'z', $not: { $eq: 'az' } })).toEqual([]);
+  }
+
+  /** A group holding no condition is none, in an aggregate's own `$where` as in the query's. */
+  async shouldAggregateOverAGroupHoldingNoCondition() {
+    await this.querier.insertMany(Parcel, [{ content: 'a' }, { content: 'b' }]);
+
+    const [row] = await this.querier.aggregate(Parcel, {
+      $select: {
+        none: { $count: '*', $where: {} },
+        or: { $count: '*', $where: { $or: [] } },
+        not: { $count: '*', $where: { $not: [{}] } },
+        one: { $count: '*', $where: { $or: [{}, { content: 'a' }] } },
+      },
+    });
+
+    expect(row).toEqual({ none: 2, or: 2, not: 2, one: 1 });
+  }
+
   /** A child keyed by its parent's key is replaced alone, every other parent's left where it is. */
   async shouldReplaceAChildKeyedByItsParentLeavingTheOthers() {
     await this.querier.insertMany(Crate, [
@@ -922,10 +957,226 @@ export abstract class AbstractQuerierIt<
 
     await this.querier.updateOneById(Crate, 1, { seal: { crateId: 1, code: 'c' } });
 
-    expect(await this.querier.findMany(Seal, { $sort: { crateId: 1 } })).toEqual([
+    const $select = { crateId: true, code: true } as const;
+    expect(await this.querier.findMany(Seal, { $select, $sort: { crateId: 1 } })).toEqual([
       { crateId: 1, code: 'c' },
       { crateId: 2, code: 'b' },
     ]);
+  }
+
+  /** A child listed without the parent's key in its own is still that child: what it does not write stays. */
+  async shouldKeepWhatAChildKeyedByItsParentLeavesOut() {
+    await this.querier.insertOne(Crate, { id: 1, seal: { crateId: 1, code: 'a', note: 'kept' } });
+
+    // @ts-expect-error the key a child takes from its parent, which untyped data leaves out
+    await this.querier.updateOneById(Crate, 1, { seal: { code: 'b' } });
+
+    expect(await this.querier.findMany(Seal, {})).toEqual([{ crateId: 1, code: 'b', note: 'kept' }]);
+  }
+
+  /** Replacing a parent's children leaves those a filter hides, one on the column joining them included. */
+  async shouldReplaceOnlyTheChildrenAFilterShows() {
+    await this.querier.insertMany(Desk, [
+      { id: 'ada', drafts: [{}] },
+      { id: 'bob', drafts: [{}] },
+    ]);
+
+    await asUser('ada', async () => {
+      await this.querier.updateOneById(Desk, 'bob', { drafts: [] });
+      await this.querier.updateOneById(Desk, 'ada', { drafts: [] });
+    });
+
+    expect((await this.querier.findMany(DeskDraft, {})).map((draft) => draft.deskId)).toEqual(['bob']);
+  }
+
+  /** A filter holds beside a `$where` on its own field: only naming it in the options turns it off. */
+  async shouldHoldAFilterBesideAWhereOnItsField() {
+    await this.querier.insertMany(Desk, [
+      { id: 'ada', drafts: [{}] },
+      { id: 'bob', drafts: [{}] },
+    ]);
+    const $where = { deskId: 'bob' };
+
+    await asUser('ada', async () => {
+      expect(await this.querier.count(DeskDraft, { $where })).toBe(0);
+      expect(await this.querier.deleteMany(DeskDraft, { $where })).toBe(0);
+      expect(await this.querier.findMany(DeskDraft, { $where }, { filters: { own: false } })).toHaveLength(1);
+    });
+  }
+
+  /** A deleted parent takes every child, those a filter hides included, as the database's own cascade would. */
+  async shouldDeleteTheChildrenAFilterHidesWithTheirParent() {
+    await this.querier.insertMany(Desk, [
+      { id: 'ada', drafts: [{}] },
+      { id: 'bob', drafts: [{}] },
+    ]);
+
+    await asUser('ada', () => this.querier.deleteOneById(Desk, 'bob'));
+
+    expect((await this.querier.findMany(DeskDraft, {})).map((draft) => draft.deskId)).toEqual(['ada']);
+  }
+
+  /** An upsert updates the row its key names, hidden by a filter or not: the key holds across both. */
+  async shouldUpsertTheRowAFilterHides() {
+    await this.querier.insertMany(Desk, [{ id: 'ada' }, { id: 'bob' }]);
+    await this.querier.insertOne(DeskDraft, { id: 'd', deskId: 'bob' });
+
+    await asUser('ada', () =>
+      this.querier.upsertOne(DeskDraft, { $conflict: { id: true } }, { id: 'd', deskId: 'ada' }),
+    );
+
+    expect((await this.querier.findMany(DeskDraft, {})).map((draft) => draft.deskId)).toEqual(['ada']);
+  }
+
+  /** An upsert reports each row it was given, in order, one it kept and a filter hides included. */
+  async shouldReturnTheUpsertedRowsAFilterHides() {
+    await this.querier.insertMany(Desk, [{ id: 'ada' }, { id: 'bob' }]);
+    await this.querier.insertMany(DeskDraft, [
+      { id: 'a', deskId: 'ada' },
+      { id: 'b', deskId: 'bob' },
+    ]);
+    const drafts = [
+      { id: 'b', deskId: 'bob' },
+      { id: 'a', deskId: 'ada' },
+      { id: 'n', deskId: 'bob' },
+    ];
+    const $conflict = { id: true } as const;
+
+    await asUser('ada', async () => {
+      const kept = await this.querier.upsertMany(DeskDraft, { $conflict, $update: false }, drafts, { returning: true });
+      expect(kept).toEqual(drafts);
+      const matched = { $conflict, $where: { deskId: 'bob' } };
+      expect(await this.querier.upsertOne(DeskDraft, matched, drafts[0], { returning: true })).toEqual(drafts[0]);
+    });
+  }
+
+  /** A target listed twice is one link, whether an insert or an update writes it. */
+  async shouldLinkATargetListedTwiceOnce() {
+    const id = await this.querier.insertOne(Label, { name: 'urgent' });
+
+    await this.querier.insertOne(Desk, { id: 'ada', labels: [{ id }, { id }] });
+    await this.querier.insertOne(Desk, { id: 'bob' });
+    await this.querier.updateOneById(Desk, 'bob', { labels: [{ id }, { id }] });
+
+    const links = await this.querier.findMany(DeskLabel, { $sort: { deskId: 1 } });
+    expect(links.map((link) => link.deskId)).toEqual(['ada', 'bob']);
+  }
+
+  /** Listing a target whose link was soft-deleted links it anew, the old link gone rather than left beside it. */
+  async shouldReplaceASoftDeletedLinkListedAgain() {
+    const id = await this.querier.insertOne(Label, { name: 'urgent' });
+    await this.querier.insertOne(Desk, { id: 'ada', labels: [{ id }] });
+    await this.querier.deleteMany(DeskLabel, { $where: { deskId: 'ada' } });
+    expect(await this.querier.count(DeskLabel, {})).toBe(0);
+
+    await this.querier.updateOneById(Desk, 'ada', { labels: [{ id }] });
+
+    const links = await this.querier.findMany(DeskLabel, {}, withDeleted());
+    expect(links.map((row) => [row.labelId, row.deletedAt == null])).toEqual([[id, true]]);
+  }
+
+  /** A pair is one link after an update lists it, whichever of its rows were soft-deleted, which go. */
+  async shouldKeepOneLinkWhereSoftDeletedOnesRepeatIt() {
+    const live = await this.querier.insertOne(Label, { name: 'live' });
+    const gone = await this.querier.insertOne(Label, { name: 'gone' });
+    await this.querier.insertOne(Desk, { id: 'ada' });
+    await this.querier.insertMany(DeskLabel, [
+      { deskId: 'ada', labelId: live, deletedAt: 1 },
+      { deskId: 'ada', labelId: live },
+      { deskId: 'ada', labelId: gone, deletedAt: 1 },
+      { deskId: 'ada', labelId: gone, deletedAt: 2 },
+    ]);
+
+    await this.querier.updateOneById(Desk, 'ada', { labels: [{ id: live }, { id: gone }] });
+
+    const links = await this.querier.findMany(DeskLabel, {}, withDeleted());
+    expect(links.map((link) => link.labelId).sort()).toEqual([live, gone].sort());
+  }
+
+  /** `$countDistinct` counts the values, a null being none. */
+  async shouldCountDistinctValuesWithoutNull() {
+    await this.querier.insertMany(Parcel, [{ content: 'a' }, { content: 'a' }, { content: 'b' }, { content: null }]);
+
+    const [row] = await this.querier.aggregate(Parcel, {
+      $select: { contents: { $countDistinct: { content: true } } },
+    });
+
+    expect(row).toEqual({ contents: 2 });
+  }
+
+  /** An aggregate's key reads and compares as a find's does, whatever the database stores it as. */
+  async shouldGroupByAKeyAsAFindReadsIt() {
+    // Spelled as MongoDB's own keys are, which it stores as an `ObjectId`.
+    const shipmentId = '507f1f77bcf86cd799439011';
+    await this.querier.insertOne(Shipment, { id: shipmentId });
+    await this.querier.insertMany(Parcel, [{ shipmentId }, { shipmentId }, {}]);
+
+    const rows = await this.querier.aggregate(Parcel, {
+      $group: { shipmentId: true },
+      $select: { n: { $count: '*' }, last: { $max: { shipmentId: true } } },
+      $having: { shipmentId, last: shipmentId },
+    });
+
+    expect(rows).toEqual([{ shipmentId, n: 2, last: shipmentId }]);
+  }
+
+  /** A page of none is no row at every depth a query takes one. */
+  async shouldReadNoRowForALimitOfZero() {
+    await this.querier.insertOne(Shipment, { name: 's', parcels: [{ content: 'a' }] });
+
+    const shipments = await this.querier.findMany(Shipment, { $populate: { parcels: { $limit: 0 } } });
+    expect(shipments.map((shipment) => shipment.parcels)).toEqual([[]]);
+    expect(
+      await this.querier.aggregate(Parcel, { $group: { content: true }, $select: { n: { $count: '*' } }, $limit: 0 }),
+    ).toEqual([]);
+  }
+
+  /** `undefined` is a key left out, whether a field or a relation, in an update as in an insert: only `null` clears. */
+  async shouldLeaveWhatAnUpdateHoldsUndefined() {
+    const id = await this.querier.insertOne(Shipment, {
+      name: 'kept',
+      carrier: { name: 'c' },
+      parcels: [{ content: 'a' }],
+      labels: [{ name: 'l' }],
+    });
+    const read = () =>
+      this.querier.findOneById(Shipment, id, {
+        $select: { name: true },
+        $populate: { carrier: { $select: { name: true } }, parcels: { $select: { content: true } }, labels: true },
+      });
+    const stored = await read();
+    const nothing = { name: undefined, carrier: undefined, parcels: undefined, labels: undefined };
+
+    await this.querier.updateOneById(Shipment, id, nothing);
+    await this.querier.updateMany(Shipment, { $where: { id } }, nothing, { returning: true });
+    await this.querier.saveOne(Shipment, { id, ...nothing });
+    expect(await read()).toEqual(stored);
+
+    await this.querier.updateOneById(Shipment, id, { name: null, parcels: [] });
+    expect(await read()).toMatchObject({ name: null, parcels: [], labels: [{ name: 'l' }] });
+  }
+
+  /** An upsert leaves a found row's column where the payload, or its `$update`, holds `undefined` for it. */
+  async shouldLeaveWhatAnUpsertHoldsUndefined() {
+    const id = await this.querier.insertOne(Parcel, { content: 'kept', weight: 1 });
+
+    await this.querier.upsertOne(Parcel, { $conflict: { id: true } }, { id, content: undefined, weight: 2 });
+    expect(await this.querier.findOneById(Parcel, id)).toMatchObject({ content: 'kept', weight: 2 });
+
+    const $update = { content: undefined, weight: 3 };
+    await this.querier.upsertOne(Parcel, { $conflict: { id: true }, $update }, { id, content: 'new' });
+    expect(await this.querier.findOneById(Parcel, id)).toMatchObject({ content: 'kept', weight: 3 });
+  }
+
+  /** The column a policy holds a row by stays as it is where an update holds `undefined` for it. */
+  async shouldKeepARowItsTenantsWhereAnUpdateHoldsUndefined() {
+    await asTenant('mine', async () => {
+      const id = await this.querier.insertOne(TenantNote, { title: 'a' });
+
+      await this.querier.updateOneById(TenantNote, id, { tenantId: undefined, title: 'b' });
+
+      expect(await this.querier.findOneById(TenantNote, id)).toMatchObject({ tenantId: 'mine', title: 'b' });
+    });
   }
 
   async shouldUpdateWithJsonOperators() {
@@ -1530,6 +1781,16 @@ export abstract class AbstractQuerierIt<
     ]);
     expectSameRows(rows, tallies);
     return rows.map((it) => it.name).sort();
+  }
+
+  /** As {@link categoryNames}, over parcels. */
+  private async parcelContents($where: QueryWhere<Parcel>) {
+    const [rows, tallies] = await Promise.all([
+      this.querier.findMany(Parcel, { $select: { id: true, content: true }, $where }),
+      this.querier.aggregate(Parcel, { $group: { id: true }, $select: { n: { $count: '*', $where } } }),
+    ]);
+    expectSameRows(rows, tallies);
+    return rows.map((it) => it.content).sort();
   }
 
   /** As {@link categoryNames}, over readings. */
@@ -3112,6 +3373,95 @@ export abstract class AbstractQuerierIt<
     expect(await this.querier.count(InventoryAdjustment, { $where: { description: 'twin' } })).toBe(3);
   }
 
+  /**
+   * An upsert runs as the engine's own statement, or as a read then writes where it writes a relation, and answers and
+   * stores the same either way.
+   */
+  async shouldUpsertAlikeInItsOwnStatementAndReadingFirst() {
+    type Stored = Pick<Booking, 'id' | 'code' | 'title' | 'seats' | 'made' | 'edited' | 'deletedAt'>;
+    const $select = {
+      id: true,
+      code: true,
+      title: true,
+      seats: true,
+      made: true,
+      edited: true,
+      deletedAt: true,
+    } as const;
+    const kept: Stored = { id: 'a', code: 'A', title: 'old', seats: 1, made: 'made', edited: null, deletedAt: null };
+    const gone: Stored = { ...kept, id: 'g', code: 'G', deletedAt: 5 };
+    const upserted = async (q: QueryUpsert<Booking>, rows: Booking[], lines: [] | undefined) => {
+      await this.querier.deleteMany(Booking, {}, { hardDelete: true, unfiltered: true });
+      await this.querier.insertMany(Booking, [{ ...kept }, { ...gone }]);
+      const ids = await this.querier.upsertMany(
+        Booking,
+        q,
+        rows.map((row) => ({ ...row, lines })),
+      );
+      const stored = await this.querier.findMany(Booking, { $select, $sort: { code: 1 } }, withDeleted());
+      return { ids, stored };
+    };
+    const expectUpserted = async (q: QueryUpsert<Booking>, rows: Booking[], ids: string[], stored: Stored[]) => {
+      expect(await upserted(q, rows, undefined)).toEqual({ ids, stored });
+      expect(await upserted(q, rows, [])).toEqual({ ids, stored });
+    };
+    const $conflict = { code: true } as const;
+    const added: Stored = { ...kept, id: 'n', code: 'N', title: 'new', seats: 0 };
+
+    // A found row keeps its key and its `onInsert` value, and a new one takes its defaults.
+    await expectUpserted(
+      { $conflict },
+      [
+        { id: 'other', code: 'A', title: 'new' },
+        { id: 'n', code: 'N', title: 'new' },
+      ],
+      ['a', 'n'],
+      [{ ...kept, title: 'new', edited: 'edited' }, gone, added],
+    );
+    // Rows of different columns each write their own, `undefined` being one left out.
+    await expectUpserted(
+      { $conflict },
+      [
+        { code: 'A', title: undefined, seats: 7 },
+        { code: 'G', title: null },
+      ],
+      ['a', 'g'],
+      [
+        { ...kept, seats: 7, edited: 'edited' },
+        { ...gone, title: null, edited: 'edited' },
+      ],
+    );
+    // An update of its own computes from the found row, and a new one takes the payload.
+    await expectUpserted(
+      { $conflict, $update: { seats: { $inc: 2 } } },
+      [
+        { code: 'A', title: 'new' },
+        { id: 'n', code: 'N', title: 'new' },
+      ],
+      ['a', 'n'],
+      [{ ...kept, seats: 3, edited: 'edited' }, gone, added],
+    );
+    await expectUpserted(
+      { $conflict, $update: {} },
+      [{ code: 'A', title: 'new' }],
+      ['a'],
+      [{ ...kept, edited: 'edited' }, gone],
+    );
+    await expectUpserted({ $conflict, $update: false }, [{ code: 'A', title: 'new' }], ['a'], [kept, gone]);
+    await expectUpserted({ $conflict }, [{ code: 'A' }], ['a'], [{ ...kept, edited: 'edited' }, gone]);
+    // A `$where` holds the found row as stored, not as the payload has it, and an unmatched one keeps it.
+    await expectUpserted({ $conflict, $where: { title: 'new' } }, [{ code: 'A', title: 'new' }], ['a'], [kept, gone]);
+    await expectUpserted(
+      { $conflict, $where: { title: 'old' } },
+      [
+        { code: 'A', title: 'new' },
+        { id: 'n', code: 'N', title: 'new' },
+      ],
+      ['a', 'n'],
+      [{ ...kept, title: 'new', edited: 'edited' }, gone, added],
+    );
+  }
+
   async shouldUpsertManyEmpty() {
     expect(await this.querier.upsertMany(TaxCategory, { $conflict: { pk: true } }, [])).toEqual([]);
   }
@@ -4642,6 +4992,9 @@ export abstract class AbstractQuerierIt<
 
     await expect(this.querier.findManyAndCount(User, { $skip: 10 })).resolves.toEqual([[], 2]);
     await expect(this.querier.findManyAndCount(User, { $limit: 0 })).resolves.toEqual([[], 2]);
+    await expect(
+      this.querier.findManyAndCount(User, { $select: { name: true }, $distinct: true, $limit: 0 }),
+    ).resolves.toEqual([[], 2]);
   }
 
   /**

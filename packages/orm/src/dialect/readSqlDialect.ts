@@ -351,7 +351,7 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
    * What follows `SELECT` before the projection. Empty everywhere but SQL Server, whose `FETCH` will
    * not take a zero and which spells "no rows" as `TOP (0)` instead.
    */
-  protected selectModifier<E>(_q: Query<E>): string {
+  protected selectModifier(_q: QueryPager): string {
     return '';
   }
 
@@ -1016,7 +1016,7 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
   countDistinct<E>(ctx: QueryContext, entity: AbstractType<E>, q: Query<E>, opts?: QueryRenderOptions): void {
     const read = this.readOptions(ctx, getMeta(entity), opts);
     this.countRows(ctx, () => {
-      this.select(ctx, entity, q, read);
+      this.select(ctx, entity, { ...q, $skip: undefined, $limit: undefined }, read);
       this.search(ctx, entity, { $where: q.$where }, read);
     });
   }
@@ -1082,7 +1082,9 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
     }
 
     const columns = reads.flatMap(({ entry, value }) => (value.sql === '*' ? [] : [named(value.sql, entry.alias)]));
-    ctx.append(`SELECT ${selectParts.join(', ')} FROM ${derived ? `(SELECT ${columns.join(', ')} FROM ` : ''}`);
+    ctx.append(
+      `SELECT ${this.selectModifier(q)}${selectParts.join(', ')} FROM ${derived ? `(SELECT ${columns.join(', ')} FROM ` : ''}`,
+    );
     this.appendRows(ctx, meta, alias);
     this.selectRelationJoins(ctx, meta, alias, joins);
     this.where<E>(ctx, entity, where, { ...opts, prefix });

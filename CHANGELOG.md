@@ -2,6 +2,19 @@
 
 Newest first, `[yyyy-mm-dd]`. One short paragraph per group of related changes: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [1.2.0] - 2026-12-29
+
+Check any query whose `$where` names a field one of its entity's filters reads: the filter now holds too. Upgrade if you use MongoDB, where two operators on one field could match more rows than asked, in a read, an update or a delete; or if a payload of yours can hold `undefined`, which an update wrote.
+
+- **Fixed (querier):** an entity's filter holds beside a `$where` naming its field, and beside another filter on it, where it gave way: under a filter on `tenantId`, `{ tenantId: 'other' }` reads no row. Pass `{ filters: { name: false } }` to turn one off. `softDelete` still gives way, so `{ deletedAt: { $ne: null } }` lists deleted rows. A stored aggregate or a view whose own `$where` names a filtered field changes with it: sync the schema and recompute its stored values.
+- **Fixed (querier):** a filter no longer gets in the way of a write reaching rows by key. Deleting a parent takes the children one hides, where it left them orphaned or failed on their foreign key, and an upsert updates and returns the row one hides, where it could fail on the duplicate key.
+- **Fixed (querier):** `undefined` in an update or an upsert is a key left out, as in an insert: `{ name: undefined }` leaves the name and `{ posts: undefined }` the posts, where it cleared one and deleted the other, and on a policy's column moved the row out of it. Write `null`, or `[]` for a list, to clear.
+- **Fixed (querier):** a many-to-many target listed twice is linked once, and an update listing one whose link was soft-deleted replaces that link, where it added a second beside it. Replacing a long list of children leaves those a filter hides, as a short one does, and fits what D1 and SQL Server bind.
+- **Fixed (mongodb):** a field is held to every operator on it, where one overwrote another MongoDB spells the same way: `{ $startsWith: 'a', $endsWith: 'z' }`, `{ $isNotNull: true, $ne: 'x' }` or `$gte` beside `$between` kept the last alone.
+- **Fixed (mongodb):** more answers as on SQL. In an aggregate, a grouped, `$min` or `$max` key is its string, `$having` compares it as one, `$countDistinct` leaves nulls out, and an empty group in its own `$where` is no condition. An upsert that inserts leaves its `onUpdate` fields unset. `$limit: 0` reads no row in a populated relation or an aggregate, where it was refused. An `ascNullsLast` or its like is held in a relation aggregate's page, and adds no key to `$distinct` rows.
+- **Fixed (mongodb):** a vector search takes `$skip`, and reads the relation aggregates it selects or sorts by.
+- **Fixed (mssql):** with `$limit: 0`, an aggregate answers no row, and `findManyAndCount` with `$distinct` the real total.
+
 ## [1.1.3] - 2026-12-29
 
 Upgrade if a one-to-one child has its parent's key as its own primary key: an update naming that key deleted every other parent's child.

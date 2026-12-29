@@ -13,7 +13,7 @@ import type {
   QueryWhere,
   QueryWhereArray,
 } from '../type/index.js';
-import { entityName, getKeys, isPlainObject, isScalarId } from '../util/object.util.js';
+import { entityName, getKeys, isPlainObject, isScalarId, someKey } from '../util/object.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 
 /**
@@ -27,10 +27,17 @@ export function keySet<E>(keys: readonly FieldKey<E>[]): QueryConflictKeys<E> {
 
 /** `where` (or an empty `$where`) with `key` also set to `value`, beside any condition it has on `key` already. */
 export function whereWith<E>(key: FieldKey<E>, value: unknown, where?: QueryWhere<E>): QueryWhere<E> {
-  if (where?.[key] !== undefined) {
-    return whereAnd(where, [whereWith(key, value)]);
-  }
-  return { ...where, [key]: value } as QueryWhere<E>;
+  return whereBoth(where ?? {}, { [key]: value } as QueryWhere<E>);
+}
+
+/** `where` and `other` as one map, `other` under `$and` where both name a key, which merging would drop one of. */
+export function whereBoth<E>(where: QueryWhere<E>, other: QueryWhere<E>): QueryWhere<E> {
+  return sharesKey(where, other) ? whereAnd(where, [other]) : { ...where, ...other };
+}
+
+/** Whether `where` has a condition on a key `other` names. */
+export function sharesKey<E>(where: QueryWhere<E>, other: QueryWhere<E>): boolean {
+  return someKey(other, (key) => where[key] !== undefined);
 }
 
 export function whereEach<E>(keys: readonly FieldKey<E>[], valueOf: (key: FieldKey<E>) => unknown): QueryWhere<E> {

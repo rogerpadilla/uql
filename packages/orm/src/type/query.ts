@@ -164,8 +164,8 @@ export type ScopedAccess = Exclude<EntityAccess, 'insert'>;
 export type Wire<A extends EntityAccess = FieldAccess> = false | readonly A[];
 
 /**
- * A convenience scope, `@Entity({ filters })` and `defineEntity`'s `.filters()`: switched off by name, and yielding
- * to a `$where` on its own field. What must hold whatever a call asks is a policy: see {@link PolicySection}.
+ * A convenience scope, `@Entity({ filters })` and `defineEntity`'s `.filters()`: ANDed with each
+ * query's `$where` unless switched off by name. What must hold whatever a call asks is a policy: see {@link PolicySection}.
  */
 export type FilterOptions<E = unknown> = {
   readonly where: FilterWhere<E>;

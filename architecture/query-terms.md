@@ -23,3 +23,13 @@ Each reads only those below it, and an engine overrides any. They sit on `Vector
 2. `JsonSqlDialect`: a JSON column's document read, matched and updated by path.
 3. `ReadSqlDialect`: projection, filter, ordering, page, aggregates and relations.
 4. `AbstractSqlDialect`: inserts, updates, upserts, deletes, and the writes a trigger runs.
+
+## The MongoDB dialect's layers
+
+The same shape, on `AbstractDialect`: each file reads only those before it. One question goes up, `rowSource`, since a lookup reads a plain view's rows, which are a query's.
+
+1. `MongoConditionDialect`: how a value compares, as a filter's operators and as an expression, and the path a field is stored by.
+2. `MongoFilterDialect`: a `$where` with the lookups its relations need, a relation's aggregate, and ordering.
+3. `MongoReadDialect`: a find's pipeline: projection, joins, page, vector and text search.
+4. `MongoAggregateDialect`: groups, and the views read by a find or a group.
+5. `MongoDialect`: what a document holds of a row, read and written.

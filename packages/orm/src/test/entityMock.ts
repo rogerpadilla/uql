@@ -960,7 +960,63 @@ export class Seal {
   [idKey]?: 'crateId';
   @Field(f.number().id()) crateId!: number;
   @Field(f.string()) code!: string;
+  @Field(f.string().nullable()) note?: string | null;
   @OneToOne(() => Crate, { references: (seal) => seal.crateId }) crate?: Crate;
+}
+
+/** A desk whose drafts a filter on the column joining them hides from others, and whose links to labels soft-delete. */
+@Entity()
+export class Desk {
+  @Field(f.string().id()) id!: string;
+  @OneToMany(() => DeskDraft, { mappedBy: (draft) => draft.desk, cascade: true }) drafts?: DeskDraft[];
+  @ManyToMany(() => Label, { through: () => DeskLabel, cascade: true }) labels?: Label[];
+}
+
+@Entity({ filters: { own: { where: { deskId: $context.userId } } } })
+export class DeskDraft {
+  @Field(f.string().id().onInsert(uuidv7)) id?: string;
+  @Field(f.references(() => Desk).nullable()) deskId?: string | null;
+  @ManyToOne(() => Desk, { references: (draft) => draft.deskId }) desk?: Desk;
+}
+
+@Entity()
+export class DeskLabel {
+  @Field(f.string().id().onInsert(uuidv7)) id?: string;
+  @Field(f.references(() => Desk).nullable()) deskId?: string | null;
+  @Field(f.references(() => Label).nullable()) labelId?: string | null;
+  @Field(
+    f
+      .number()
+      .nullable()
+      .softDelete(() => Date.now()),
+  )
+  deletedAt?: number | null;
+}
+
+/** A row found by a unique code, with a fill of each kind: an upsert naming its lines reads before it writes. */
+@Entity()
+export class Booking {
+  @Field(f.string().id().onInsert(uuidv7)) id?: string;
+  @Field(f.string().unique()) code!: string;
+  @Field(f.string().nullable()) title?: string | null;
+  @Field(f.number().default(0)) seats?: number;
+  @Field(f.string().nullable().onInsert('made')) made?: string | null;
+  @Field(f.string().nullable().onUpdate('edited')) edited?: string | null;
+  @Field(
+    f
+      .number()
+      .nullable()
+      .softDelete(() => 5),
+  )
+  deletedAt?: number | null;
+  @OneToMany(() => BookingLine, { mappedBy: (line) => line.booking, cascade: true }) lines?: BookingLine[];
+}
+
+@Entity()
+export class BookingLine {
+  @Field(f.string().id().onInsert(uuidv7)) id?: string;
+  @Field(f.references(() => Booking).nullable()) bookingId?: string | null;
+  @ManyToOne(() => Booking, { references: (line) => line.bookingId }) booking?: Booking;
 }
 
 /** A child that cannot soft-delete, so a soft-deleted {@link Shipment} keeps it. */

@@ -188,7 +188,7 @@ export class MsSqlDialect extends MergeSqlDialect {
    * `TOP (0)`, the only way this engine says "no rows": `FETCH NEXT 0 ROWS ONLY` is rejected
    * outright ("the number of rows provided for a FETCH clause must be greater then zero").
    */
-  protected override selectModifier<E>(q: Query<E>): string {
+  protected override selectModifier(q: QueryPager): string {
     return q.$limit === 0 ? 'TOP (0) ' : '';
   }
 

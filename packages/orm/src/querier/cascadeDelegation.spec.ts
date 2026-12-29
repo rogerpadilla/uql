@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Entity, f, Field, ManyToOne, OneToMany } from '../entity/index.js';
+import { Entity, f, Field, ManyToMany, ManyToOne, OneToMany } from '../entity/index.js';
 import { SqliteQuerierPool } from '../sqlite/sqliteQuerierPool.js';
+import { versionKey } from '../type/index.js';
 import { sql } from '../util/sql.js';
 
 /**
@@ -79,6 +80,181 @@ class WalkedNode {
   @ManyToOne(() => WalkedNode, { references: (node) => node.parentId })
   parent?: WalkedNode;
 }
+
+/** A soft-deleting parent, whose children a filter hides unless `mine`. */
+@Entity()
+class StampedParent {
+  @Field(f.number().autoIncrement())
+  id?: number;
+
+  @Field(f.string().nullable())
+  name?: string | null;
+
+  @Field(
+    f
+      .number()
+      .nullable()
+      .softDelete(() => 2),
+  )
+  deletedAt?: number | null;
+
+  @OneToMany(() => StampedChild, { mappedBy: (child) => child.parent, cascade: true })
+  children?: StampedChild[];
+}
+
+@Entity({ filters: { mine: { where: { mine: true } } } })
+class StampedChild {
+  @Field(f.number().autoIncrement())
+  id?: number;
+
+  @Field(f.boolean())
+  mine!: boolean;
+
+  @Field(f.number().nullable())
+  parentId?: number | null;
+
+  @Field(
+    f
+      .number()
+      .nullable()
+      .softDelete(() => 2),
+  )
+  deletedAt?: number | null;
+
+  @ManyToOne(() => StampedParent, { references: (child) => child.parentId })
+  parent?: StampedParent;
+}
+
+describe('a write past the filters of the rows it reaches by key', () => {
+  const pool = new SqliteQuerierPool(':memory:');
+  const everyRow = { filters: false } as const;
+
+  beforeEach(async () => {
+    await pool.withQuerier(async (querier) => {
+      await querier.run(sql.text('DROP TABLE IF EXISTS `StampedChild`'));
+      await querier.run(sql.text('DROP TABLE IF EXISTS `StampedParent`'));
+      await querier.run(
+        sql.text('CREATE TABLE `StampedParent` (`id` INTEGER PRIMARY KEY, `name` TEXT, `deletedAt` INTEGER)'),
+      );
+      await querier.run(
+        sql.text(
+          'CREATE TABLE `StampedChild` (`id` INTEGER PRIMARY KEY, `mine` INTEGER, `parentId` INTEGER, `deletedAt` INTEGER)',
+        ),
+      );
+    });
+    await pool.insertOne(StampedParent, { id: 1, name: 'p' });
+    await pool.insertMany(StampedChild, [
+      { id: 1, mine: true, parentId: 1 },
+      { id: 2, mine: false, parentId: 1 },
+      { id: 3, mine: false, parentId: 1, deletedAt: 1 },
+    ]);
+  });
+
+  it('should stamp the children a filter hides with their parent, one stamped before keeping its stamp', async () => {
+    await pool.deleteOneById(StampedParent, 1);
+
+    const children = await pool.findMany(StampedChild, { $sort: { id: 1 } }, everyRow);
+    expect(children.map((child) => child.deletedAt)).toEqual([2, 2, 1]);
+  });
+
+  it('should remove the children a filter hides with their parent', async () => {
+    await pool.deleteOneById(StampedParent, 1, { hardDelete: true });
+
+    expect(await pool.count(StampedChild, {}, everyRow)).toBe(0);
+  });
+});
+
+@Entity()
+class Shelved {
+  @Field(f.number().id())
+  id!: number;
+
+  @ManyToMany(() => Tagged, { through: () => ShelvedTagged, cascade: true })
+  tags?: Tagged[];
+}
+
+@Entity()
+class Tagged {
+  @Field(f.number().id())
+  id!: number;
+}
+
+@Entity()
+class ShelvedTagged {
+  @Field(f.number().autoIncrement())
+  id?: number;
+
+  @Field(f.references(() => Shelved))
+  shelvedId!: number;
+
+  @Field(f.references(() => Tagged))
+  taggedId!: number;
+
+  @Field(
+    f
+      .number()
+      .nullable()
+      .softDelete(() => 2),
+  )
+  deletedAt?: number | null;
+}
+
+describe('replacing links that soft-delete', () => {
+  const tagged = (...ids: number[]) => ids.map((id) => ({ id }));
+
+  async function shelved() {
+    const pool = new SqliteQuerierPool(':memory:');
+    const querier = await pool.getQuerier();
+    await querier.run(sql.text('CREATE TABLE `Shelved` (`id` INTEGER PRIMARY KEY)'));
+    await querier.run(sql.text('CREATE TABLE `Tagged` (`id` INTEGER PRIMARY KEY)'));
+    await querier.run(
+      sql.text(
+        'CREATE TABLE `ShelvedTagged` (`id` INTEGER PRIMARY KEY, `shelvedId` INTEGER, `taggedId` INTEGER, `deletedAt` INTEGER)',
+      ),
+    );
+    await querier.insertMany(Tagged, tagged(1, 2, 3, 4));
+    await querier.insertOne(Shelved, { id: 1, tags: tagged(1, 2, 3) });
+    await querier.insertOne(ShelvedTagged, { shelvedId: 1, taggedId: 4, deletedAt: 1 });
+    return querier;
+  }
+
+  it('should remove the unlisted ones, soft-deleted included, however long the list', async () => {
+    const querier = await shelved();
+    vi.spyOn(querier.dialect, 'keyListCapacity').mockReturnValue(2);
+
+    await querier.updateOneById(Shelved, 1, { tags: tagged(1, 2, 3) });
+
+    const links = await querier.findMany(ShelvedTagged, { $sort: { taggedId: 1 } }, { filters: false });
+    expect(links.map((link) => link.taggedId)).toEqual([1, 2, 3]);
+  });
+});
+
+/** A versioned row, whose upsert reads before it writes. */
+@Entity({ filters: { mine: { where: { mine: true } } } })
+class HiddenVersion {
+  [versionKey]?: 'version';
+
+  @Field(f.number().id())
+  id!: number;
+
+  @Field(f.boolean())
+  mine!: boolean;
+
+  @Field(f.version())
+  version?: number;
+}
+
+it('should update the row a filter hides where an upsert reads first', async () => {
+  const pool = new SqliteQuerierPool(':memory:');
+  await pool.withQuerier((querier) =>
+    querier.run(sql.text('CREATE TABLE `HiddenVersion` (`id` INTEGER PRIMARY KEY, `mine` INTEGER, `version` INTEGER)')),
+  );
+  await pool.insertOne(HiddenVersion, { id: 1, mine: false, version: 1 });
+
+  await pool.upsertOne(HiddenVersion, { $conflict: { id: true } }, { id: 1, mine: true, version: 1 });
+
+  expect(await pool.findMany(HiddenVersion, {})).toMatchObject([{ id: 1, mine: true, version: 2 }]);
+});
 
 describe('cascade delegation', () => {
   const pool = new SqliteQuerierPool(':memory:');

@@ -19,6 +19,11 @@ export function rowKey(row: unknown, columns: readonly string[]): string {
   return key;
 }
 
+/** `rows` with each key over `columns` once, the last of those sharing it. */
+export function distinctRows<R>(rows: readonly R[], columns: readonly string[]): R[] {
+  return [...new Map(rows.map((row) => [rowKey(row, columns), row])).values()];
+}
+
 function keyPart(value: unknown): string {
   if (value instanceof Date) {
     return value.toISOString();
