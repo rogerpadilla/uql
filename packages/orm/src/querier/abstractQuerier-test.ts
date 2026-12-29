@@ -13,7 +13,9 @@ import {
   GuardedAuthor,
   GuardedNote,
   InviteClub,
+  Crate,
   FiledNote,
+  Seal,
   InviteMember,
   InviteCard,
   hostileCalls,
@@ -901,6 +903,29 @@ export abstract class AbstractQuerierIt<
     const profiles = await this.querier.findMany(Profile, { $select: { picture: true } });
     expect(profiles).toHaveLength(1);
     expect(profiles[0].picture).toBe('second');
+  }
+
+  /** A condition on the key itself holds beside the id a row is named by, rather than giving way to it. */
+  async shouldFindOneByIdOnlyWhereItsFilterOnTheKeyHolds() {
+    const [id, other] = await this.querier.insertMany(Parcel, [{ content: 'a' }, { content: 'b' }]);
+
+    expect(await this.querier.findOneById(Parcel, id!, { $where: { id: { $in: [other!] } } })).toBeUndefined();
+    expect((await this.querier.findOneById(Parcel, id!, { $where: { id: { $ne: other! } } }))?.content).toBe('a');
+  }
+
+  /** A child keyed by its parent's key is replaced alone, every other parent's left where it is. */
+  async shouldReplaceAChildKeyedByItsParentLeavingTheOthers() {
+    await this.querier.insertMany(Crate, [
+      { id: 1, seal: { crateId: 1, code: 'a' } },
+      { id: 2, seal: { crateId: 2, code: 'b' } },
+    ]);
+
+    await this.querier.updateOneById(Crate, 1, { seal: { crateId: 1, code: 'c' } });
+
+    expect(await this.querier.findMany(Seal, { $sort: { crateId: 1 } })).toEqual([
+      { crateId: 1, code: 'c' },
+      { crateId: 2, code: 'b' },
+    ]);
   }
 
   async shouldUpdateWithJsonOperators() {

@@ -1,6 +1,4 @@
 import { getContext, underNoCaller } from '../context/context.js';
-import type { AbstractDialect } from '../dialect/abstractDialect.js';
-import { SAVEPOINT_PREFIX } from '../dialect/aliases.js';
 import { getMeta, idOf, namesEvery, namesKey, relationOf } from '../entity/index.js';
 import { type KeyedRow, soleId, whyReadOnly } from '../entity/metadata/definition.js';
 import { assertOwnRows } from '../entity/metadata/lookup.js';
@@ -12,6 +10,7 @@ import {
   childrenExcept,
   childrenOf,
   getRelationRequestSummary,
+  type KeyJoin,
   keyJoins,
   parentJoins,
   pointAt,
@@ -30,7 +29,6 @@ import type {
   EntityId,
   EntityWrite,
   EntityMeta,
-  ExtraOptions,
   FieldKey,
   IdKey,
   HookEvent,
@@ -52,8 +50,6 @@ import type {
   QueryWhere,
   RelationKey,
   RelationMeta,
-  SavepointCommand,
-  TransactionOptions,
   Type,
   UpdatePayload,
   UpdateWrite,
@@ -73,33 +69,17 @@ import {
   getKeys,
   hasKeys,
   isScalarId,
-  LoggerWrapper,
-  queryLoggerFor,
   rowKey,
   runHooks,
   someKey,
   isClass,
   defaultReadKeys,
-  noop,
 } from '../util/index.js';
 import { UqlOptimisticLockError, UqlSecurityError, UqlUsageError } from '../util/uqlError.js';
 import { guardRows } from './guardWrite.js';
 import { AS_STORED, heldTransitions, type HeldWrite, heldWrite } from './heldWrite.js';
 import { keysetRead } from './keyset.js';
-import { enrichError } from './queryError.js';
-import {
-  awaitTurn,
-  claim,
-  currentTransaction,
-  depthOf,
-  free,
-  inTransaction,
-  newScope,
-  slotOf,
-  type TransactionScope,
-  type TransactionSlot,
-  rootOf,
-} from './transaction.js';
+import { QuerierSession } from './querierSession.js';
 
 /**
  * Refuses a nullish id, which would reduce to no filter at all, and a composite id missing a column,
@@ -347,71 +327,14 @@ function listedRows(value: unknown): object[] {
   return value == null ? [] : Array.isArray(value) ? value : [value as object];
 }
 
-/** Runs the callbacks a transaction gathered for its commit, in the order they were registered. */
-async function runCallbacks(callbacks: readonly (() => unknown)[]): Promise<void> {
-  for (const callback of callbacks) {
-    await callback();
-  }
-}
-
 /**
  * What an upsert or a restore reads and updates rows with: soft-deleted ones too, since a key holds across both, held
  * to the policies an update is.
  */
 const UPDATING_DELETED: StatementOptions = { ...withDeleted(), access: 'update' };
 
-const STREAM_HOLDS_QUERIER =
-  'a stream is reading on this querier: run the statement after its loop, or on another querier';
-
 /** Base class for all database queriers. */
-export abstract class AbstractQuerier implements Querier {
-  /** The last task {@link serialize} queued, which the next one runs after. */
-  private taskQueue: Promise<unknown> = Promise.resolve();
-
-  /** The stream reading on the connection, from its first row asked for until its loop ends. */
-  #stream?: AsyncGenerator<unknown>;
-
-  /** A querier is one unit of work, so releasing ends it. */
-  #released = false;
-
-  protected readonly logger: LoggerWrapper;
-  abstract readonly dialect: AbstractDialect;
-
-  /**
-   * The connection is in a state nothing here can name, so `release` discards it rather than hand it back: a
-   * rollback or a stream's close failed. The one place that decision is kept, whichever failure made it.
-   */
-  #unusable = false;
-
-  constructor(readonly extra?: ExtraOptions) {
-    this.logger = queryLoggerFor(extra);
-  }
-
-  /** Refuses a call on a released querier: each backend calls it where it reaches for its connection. */
-  protected assertActive(): void {
-    if (this.#released) {
-      throw new UqlUsageError('querier already released');
-    }
-  }
-
-  /**
-   * What the transaction this querier opens belongs to: the querier itself, its own connection, unless every
-   * querier of its pool is one session (SQLite, PGlite), whose queriers then name that handle and share it.
-   */
-  protected get connection(): object {
-    return this;
-  }
-
-  #connectionSlot?: TransactionSlot;
-
-  /**
-   * The transaction the connection holds, which every querier on it reads: the querier's own where it owns
-   * its connection, and the shared session's otherwise, the one case the registry exists for.
-   */
-  get #slot(): TransactionSlot {
-    return (this.#connectionSlot ??= this.connection === this ? {} : slotOf(this.connection));
-  }
-
+export abstract class AbstractQuerier extends QuerierSession implements Querier {
   /** What every read is checked for before it runs, whichever backend runs it. */
   protected validateReadQuery<E extends object>(entity: Type<E>, q: Query<E>): void {
     this.assertLockable(entity, q);
@@ -445,7 +368,8 @@ export abstract class AbstractQuerier implements Querier {
     opts?: QueryOptions,
   ): Promise<E | undefined> {
     assertIdValue(entity, id);
-    return this.findOne(entity, { ...q, $where: { ...q.$where, ...whereIds(getMeta(entity), id) } }, opts);
+    const named = whereIds(getMeta(entity), id);
+    return this.findOne(entity, { ...q, $where: q.$where ? whereAnd(named, [q.$where]) : named }, opts);
   }
 
   /** Find one record, the entity passed first or as the query's `$entity`. */
@@ -516,34 +440,6 @@ export abstract class AbstractQuerier implements Querier {
       ? (row: E) => this.emitLoaded(entity, [row], q.$populate)
       : undefined;
     return this.holdWhileReading(this.internalFindManyStream(entity, q, opts), loaded);
-  }
-
-  /**
-   * `rows`, each through `loaded` (guarded, so an unhooked row costs no turn) before the loop sees it, holding the
-   * querier from the first row asked for until the loop ends. Most drivers queue a statement behind an open read,
-   * which a loop awaiting it never finishes, so `serialize` refuses one meanwhile, and `release` closes the stream.
-   */
-  private holdWhileReading<T>(rows: AsyncIterable<T>, loaded?: (row: T) => Promise<void>): AsyncGenerator<T> {
-    const read = async function* (querier: AbstractQuerier): AsyncGenerator<T> {
-      if (querier.#stream) {
-        throw new UqlUsageError(STREAM_HOLDS_QUERIER);
-      }
-      querier.#stream = stream;
-      try {
-        await querier.taskQueue;
-        await querier.#turn();
-        for await (const row of rows) {
-          if (loaded) {
-            await loaded(row);
-          }
-          yield row;
-        }
-      } finally {
-        querier.#stream = undefined;
-      }
-    };
-    const stream = read(this);
-    return stream;
   }
 
   protected abstract internalFindManyStream<E extends object>(
@@ -905,7 +801,12 @@ export abstract class AbstractQuerier implements Querier {
     stamped?: FieldKey<E>,
   ): HeldWrite<E> {
     const host = {
-      undoable: <T>(work: () => Promise<T>) => this.undoable(entity, work),
+      undoable: <T>(work: () => Promise<T>) =>
+        this.undoable(
+          work,
+          () =>
+            `'${entity.name}' policies check written rows by reading them back, which needs a transaction ${this.dialect.engineName} holds none of here`,
+        ),
       keysHolding: (ids: readonly EntityId<E>[], where: QueryWhere<E>) => this.keysHolding(entity, ids, where),
       countHolding: (ids: readonly EntityId<E>[], where: readonly QueryWhere<E>[]) => {
         const meta = getMeta(entity);
@@ -915,29 +816,6 @@ export abstract class AbstractQuerier implements Querier {
       },
     };
     return heldWrite(this.dialect.policies, entity, rows, write, host, stamped);
-  }
-
-  /**
-   * Runs `work`, a checked write of `entity`, so its failure undoes it, whatever its caller makes of the error: a
-   * savepoint inside a transaction, or, on an engine with none, that transaction refused at its commit. Refused where
-   * no transaction would undo its steps.
-   */
-  private async undoable<T>(entity: Type<object>, work: () => Promise<T>): Promise<T> {
-    if (this.dialect.features.transactions) {
-      return this.transaction(work);
-    }
-    const scope = this.scopeHere();
-    if (!scope) {
-      throw new UqlUsageError(
-        `'${entity.name}' policies check written rows by reading them back, which needs a transaction ${this.dialect.engineName} holds none of here`,
-      );
-    }
-    try {
-      return await work();
-    } catch (err) {
-      rootOf(scope).refused = err;
-      throw err;
-    }
   }
 
   /** The {@link rowKey}s of the rows among `ids` holding `where`, as they are stored unless `opts` reads them otherwise. */
@@ -1186,9 +1064,14 @@ export abstract class AbstractQuerier implements Querier {
     return isPagedQuery(q) || !this.dialect.hostsWriteFilter(entity, q.$where, opts);
   }
 
+  /** `rows` in lists of as many as one statement names by `keyCount` keys. */
+  private keyLists<T>(rows: readonly T[], keyCount: number): T[][] {
+    return chunk(rows, this.dialect.keyListCapacity(keyCount));
+  }
+
   /**
-   * `write` over `rows` in lists of as many as one statement names by `keyCount` keys, summing what each changed,
-   * inside its caller's transaction, so a write split to fit the engine still lands whole.
+   * `write` over `rows` in {@link keyLists}, summing what each changed, inside its caller's transaction, so a write
+   * split to fit the engine still lands whole.
    */
   private async writeBatches<T>(
     rows: readonly T[],
@@ -1196,15 +1079,10 @@ export abstract class AbstractQuerier implements Querier {
     write: (batch: T[]) => Promise<number>,
   ): Promise<number> {
     let changes = 0;
-    for (const batch of chunk(rows, this.dialect.keyListCapacity(keyCount))) {
+    for (const batch of this.keyLists(rows, keyCount)) {
       changes += await write(batch);
     }
     return changes;
-  }
-
-  /** Runs a write of several statements as one: in a transaction of its own, or the one already open. */
-  protected atomically<T>(write: () => Promise<T>): Promise<T> {
-    return this.scopeHere() || !this.dialect.features.transactions ? write() : this.transaction(write);
   }
 
   /** The ids `q` matches, in its own order and page, held as {@link readForWrite} holds them. */
@@ -1824,9 +1702,8 @@ export abstract class AbstractQuerier implements Querier {
       }
       const relMeta = getMeta(relOpts.entity());
       const pointing = holding.flatMap((row) => listedRows(row[relKey]).map((target) => ({ row, target })));
-      const ids = await this.saveTargets(
-        entity,
-        relKey,
+      const ids = await this.saveMany(
+        relOpts.entity(),
         pointing.map(({ target }) => target),
       );
       const columns = (target: Record<string, unknown>) =>
@@ -1864,14 +1741,13 @@ export abstract class AbstractQuerier implements Querier {
   ): Promise<void> {
     const relOpts = relationOf(getMeta(entity), relKey);
     await (relOpts.through
-      ? this.replaceLinks(entity, relKey, relOpts, relOpts.through(), ids, listedRows(value))
+      ? this.replaceLinks(entity, relOpts, relOpts.through(), ids, listedRows(value))
       : this.replaceOwned(entity, relKey, relOpts, ids, value));
   }
 
   /** A many-to-many's links: the targets are saved, the parent's links to any other go, and the missing ones are added. */
   private async replaceLinks<E extends object>(
     entity: Type<E>,
-    relKey: RelationKey<E>,
     relOpts: RelationMeta,
     holder: Type<object>,
     ids: EntityId<E>[],
@@ -1880,28 +1756,15 @@ export abstract class AbstractQuerier implements Querier {
     const keyCount = getMeta(entity).ids.length;
     const parents = parentJoins(relOpts, keyCount);
     const targets = targetJoins(relOpts, keyCount);
-    const targetIds = await this.saveTargets(entity, relKey, listed);
-    await this.writeBatches(ids, keyCount, (batch) =>
-      this.deleteMany(
-        holder,
-        { $where: { ...childrenOf(parents, batch), ...(targetIds.length && childrenExcept(targets, targetIds)) } },
-        { hardDelete: true },
-      ),
-    );
-    if (!targetIds.length) {
-      return;
-    }
-    const linked = await this.internalFindMany(holder, {
-      $where: { $and: [childrenOf(parents, ids), childrenOf(targets, targetIds)] },
-    });
-    const columns = [...parents, ...targets].map(({ column }) => column);
-    const has = new Set(linked.map((link) => rowKey(link, columns)));
+    const targetIds = await this.saveMany(relOpts.entity(), listed);
+    await this.deleteUnlisted(holder, parents, ids, targets, targetIds, { hardDelete: true });
+    const isLinked = await this.whichListed(holder, parents, ids, targets, targetIds);
     const links = ids.flatMap((id) =>
       targetIds.map((targetId) => ({ ...pointAt(parents, id), ...pointAt(targets, targetId) })),
     );
     await this.insertMany(
       holder,
-      links.filter((link) => !has.has(rowKey(link, columns))),
+      links.filter((link) => !isLinked(link)),
     );
   }
 
@@ -1920,19 +1783,63 @@ export abstract class AbstractQuerier implements Querier {
     const keptIds = listedRows(value)
       .filter((row) => namesKey(relMeta, row))
       .map((row) => idOf(relMeta, row));
-    await this.writeBatches(ids, keyCount, (batch) =>
-      this.deleteMany(relEntity, {
-        $where: {
-          ...childrenOf(parents, batch),
-          ...(keptIds.length && childrenExcept(keyJoins(relMeta.ids), keptIds)),
-        },
-      }),
-    );
+    await this.deleteUnlisted(relEntity, parents, ids, keyJoins(relMeta.ids), keptIds);
     await this.saveChildren(
       entity,
       relKey,
       ids.map((id) => ({ id, value })),
     );
+  }
+
+  /**
+   * Deletes the rows of `holder` hanging by `parents` off those `ids` names, but the ones `listed` names by `members`.
+   * A list past what one statement binds cannot be split under a `NOT IN`, so its rows are read, and those it misses
+   * deleted: the database compares every key, since one spelled another way in JavaScript would lose its row.
+   */
+  private async deleteUnlisted(
+    holder: Type<object>,
+    parents: readonly KeyJoin[],
+    ids: readonly unknown[],
+    members: readonly KeyJoin[],
+    listed: readonly unknown[],
+    opts?: QueryOptions,
+  ): Promise<void> {
+    if (listed.length <= this.dialect.keyListCapacity(members.length)) {
+      const except = listed.length ? [childrenExcept(members, listed)] : [];
+      // Apart under `$and`: a child keyed by its parent's key names one column in both.
+      await this.writeBatches(ids, parents.length, (batch) =>
+        this.deleteMany(holder, { $where: { $and: [childrenOf(parents, batch), ...except] } }, opts),
+      );
+      return;
+    }
+    const columns = [...parents, ...members].map(({ column }) => column);
+    const isListed = await this.whichListed(holder, parents, ids, members, listed);
+    for (const batch of this.keyLists(ids, parents.length)) {
+      const rows = await this.internalFindMany(holder, { $where: childrenOf(parents, batch) });
+      const gone = rows.filter((row) => !isListed(row));
+      await this.writeBatches(gone, columns.length, (some) =>
+        this.deleteMany(holder, { $where: childrenOf(keyJoins(columns), some) }, opts),
+      );
+    }
+  }
+
+  /** Tells the rows of `holder` hanging by `parents` off those `ids` names that `listed` names by `members`, as stored. */
+  private async whichListed(
+    holder: Type<object>,
+    parents: readonly KeyJoin[],
+    ids: readonly unknown[],
+    members: readonly KeyJoin[],
+    listed: readonly unknown[],
+  ): Promise<(row: object) => boolean> {
+    const columns = [...parents, ...members].map(({ column }) => column);
+    const keys = new Set<string>();
+    for (const batch of this.keyLists(ids, parents.length)) {
+      for (const some of this.keyLists(listed, members.length)) {
+        const $where = { $and: [childrenOf(parents, batch), childrenOf(members, some)] };
+        (await this.internalFindMany(holder, { $where })).forEach((row) => keys.add(rowKey(row, columns)));
+      }
+    }
+    return (row) => keys.has(rowKey(row, columns));
   }
 
   /** Writes each parent's children: rows pointed at their parent, or targets linked through the junction. */
@@ -1956,9 +1863,8 @@ export abstract class AbstractQuerier implements Querier {
       );
       return;
     }
-    const targetIds = await this.saveTargets(
-      entity,
-      relKey,
+    const targetIds = await this.saveMany(
+      relOpts.entity(),
       children.map(({ row }) => row),
     );
     const targets = targetJoins(relOpts, meta.ids.length);
@@ -1966,16 +1872,6 @@ export abstract class AbstractQuerier implements Querier {
       relOpts.through(),
       children.map(({ id }, index) => ({ ...pointAt(parents, id), ...pointAt(targets, targetIds[index]) })),
     );
-  }
-
-  /** Saves the rows a relation points at, each one's id what the pointer needs. */
-  private async saveTargets<E extends object>(
-    entity: Type<E>,
-    relKey: RelationKey<E>,
-    rows: readonly object[],
-  ): Promise<WrittenId<object>[]> {
-    const relEntity = relationOf(getMeta(entity), relKey).entity();
-    return this.saveMany(relEntity, rows);
   }
 
   /**
@@ -1994,155 +1890,6 @@ export abstract class AbstractQuerier implements Querier {
       }
       const $where = childrenOf(parentJoins(relOpts, meta.ids.length), ids);
       await this.deleteMany(target, { $where }, { ...opts, hardDelete: !soft });
-    }
-  }
-
-  abstract readonly hasOpenTransaction: boolean;
-
-  /**
-   * The transaction this flow runs in on this connection, the innermost where they nest: the callback's,
-   * or a `beginTransaction` of this querier's. `undefined` outside one, or inside another flow's.
-   */
-  protected scopeHere(): TransactionScope | undefined {
-    const held = this.#slot.held;
-    if (!held) {
-      return undefined;
-    }
-    const current = currentTransaction();
-    if (current?.slot === this.#slot) {
-      return current;
-    }
-    return held.manual && held.scope.querier === this ? held.scope : undefined;
-  }
-
-  /**
-   * Runs `callback` in a transaction. Inside one this flow already runs, it is a savepoint: its failure undoes
-   * its own writes alone. A transaction another flow holds on this connection is waited for, never joined.
-   */
-  async transaction<T>(callback: () => Promise<T>, opts?: TransactionOptions): Promise<T> {
-    const here = this.scopeHere();
-    if (here) {
-      return this.nested(here, callback);
-    }
-    const scope = newScope(this, this.#slot);
-    const result = await inTransaction(scope, async () => {
-      await this.open(scope, false, opts);
-      try {
-        const value = await callback();
-        await this.close(true);
-        return value;
-      } catch (err) {
-        // Reported rather than thrown: the error being unwound is the useful one.
-        await this.rollbackTransaction().catch((rollbackErr: unknown) => {
-          this.logger.logError('rollback failed', rollbackErr);
-        });
-        throw err;
-      }
-    });
-    await runCallbacks(scope.onCommit);
-    return result;
-  }
-
-  /** A transaction inside `parent`, after any other it runs: a savepoint where the engine has them. */
-  private nested<T>(parent: TransactionScope, callback: () => Promise<T>): Promise<T> {
-    const scope = newScope(this, this.#slot, parent);
-    const run = parent.nested.then(() => inTransaction(scope, () => this.savepointed(scope, parent, callback)));
-    parent.nested = run.catch(noop);
-    return run;
-  }
-
-  /** `callback` between a savepoint and its release, rolled back to it on failure, its `onCommit` callbacks kept only where it succeeds. */
-  private async savepointed<T>(scope: TransactionScope, parent: TransactionScope, callback: () => Promise<T>) {
-    const name = `${SAVEPOINT_PREFIX}${depthOf(scope)}`;
-    await this.serialize(() => this.savepoint('open', name));
-    try {
-      const value = await callback();
-      await this.serialize(() => this.savepoint('release', name));
-      parent.onCommit.push(...scope.onCommit);
-      return value;
-    } catch (err) {
-      await this.serialize(() => this.savepoint('rollback', name));
-      throw err;
-    }
-  }
-
-  /**
-   * Opens, releases or rolls back to a savepoint, which a SQL engine overrides. Elsewhere (MongoDB) there is
-   * none, so a transaction inside another is refused: it could not undo its own writes apart.
-   */
-  protected savepoint(_kind: SavepointCommand, _name: string): Promise<void> {
-    return Promise.reject(
-      new UqlUsageError(
-        `${this.dialect.engineName} has no savepoint to nest a transaction in another: run it on its own`,
-      ),
-    );
-  }
-
-  /**
-   * Runs `callback` once the outermost transaction this flow is in commits, and dropped if it rolls back:
-   * a mail sent for a row that never landed is not sent. With no transaction open it runs now.
-   */
-  async onCommit(callback: () => unknown): Promise<void> {
-    const scope = this.scopeHere();
-    if (scope) {
-      scope.onCommit.push(callback);
-      return;
-    }
-    await callback();
-  }
-
-  /** Waits for the connection's transaction, if another flow holds one, then opens `scope`'s on it. */
-  private async open(scope: TransactionScope, manual: boolean, opts?: TransactionOptions): Promise<void> {
-    await claim(this.#slot, scope, manual);
-    try {
-      await this.serialize(() => this.openTransaction(opts));
-    } catch (err) {
-      free(this.#slot);
-      throw err;
-    }
-  }
-
-  /** Whether the transaction its connection holds is this querier's. */
-  private holds(): boolean {
-    return this.#slot.held?.scope.querier === this;
-  }
-
-  /**
-   * Commits, or rolls back, the transaction this querier holds, in turn on its connection. With none held a
-   * rollback has nothing to do, and a commit refuses: a `release` inside the callback rolled it back.
-   */
-  private close(commit: boolean): Promise<void> {
-    return this.serialize(async () => {
-      if (this.holds()) {
-        const refused = commit && this.#slot.held?.scope.refused;
-        if (refused) {
-          throw refused;
-        }
-        return this.end(commit);
-      }
-      if (commit) {
-        throw new UqlUsageError('the querier was released inside its transaction, which rolled back');
-      }
-    });
-  }
-
-  /**
-   * Commits, or rolls back, the transaction this querier holds. A commit that fails can leave it open (SQLite
-   * answers `SQLITE_BUSY` and keeps it) for the rollback after it; a failed rollback ends it, leaving the
-   * connection unusable.
-   */
-  private async end(commit: boolean): Promise<void> {
-    try {
-      if (this.hasOpenTransaction) {
-        await this.endTransaction(commit);
-      }
-    } catch (err) {
-      this.#unusable ||= !commit;
-      throw err;
-    } finally {
-      if (!this.hasOpenTransaction) {
-        free(this.#slot);
-      }
     }
   }
 
@@ -2217,7 +1964,7 @@ export abstract class AbstractQuerier implements Querier {
     select: readonly FieldKey<E>[],
   ): Query<E>[] {
     const $select = keySet<E>(select);
-    return chunk(rows, this.dialect.keyListCapacity(keys.length)).map((batch) => ({
+    return this.keyLists(rows, keys.length).map((batch) => ({
       $select,
       $where: whereKeysIn(keys, batch),
     }));
@@ -2255,129 +2002,4 @@ export abstract class AbstractQuerier implements Querier {
 
     await runHooks(entity, event, payloads, { querier: this, onCommit: (callback) => this.onCommit(callback) });
   }
-
-  /**
-   * Runs `task` after everything already queued, one at a time, once no transaction of another flow holds the
-   * connection: a statement from outside one never lands in it. Not re-entrant: never nest `serialize` calls.
-   */
-  protected serialize<T>(task: () => Promise<T>): Promise<T> {
-    if (this.#slot.held && !this.scopeHere()) {
-      return this.#turn().then(() => this.serialize(task));
-    }
-    if (this.#stream) {
-      return Promise.reject(new UqlUsageError(STREAM_HOLDS_QUERIER));
-    }
-    return this.enqueue(task);
-  }
-
-  /** Waits for a transaction another flow holds on the connection to end. */
-  #turn(): Promise<void> {
-    return awaitTurn(this.#slot, () => !!this.scopeHere());
-  }
-
-  private enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const res = this.taskQueue.then(task);
-    this.taskQueue = res.catch(noop);
-    return res;
-  }
-
-  /** Runs `task`, logs `query` with its duration, and tags a failure with it: a method, since a decorator would lose the generics. */
-  protected async timed<T>(query: string, values: readonly unknown[] | undefined, task: () => Promise<T>): Promise<T> {
-    const startTime = performance.now();
-    try {
-      return await task();
-    } catch (err) {
-      throw enrichError(err, this.logger, query, values);
-    } finally {
-      this.logger.logQuery(query, values, Math.round(performance.now() - startTime));
-    }
-  }
-
-  /**
-   * `rows` as {@link timed} runs a statement: logged once they end, timed to the first row since the
-   * time after it is the loop's, and a failure tagged with `query`.
-   */
-  protected async *timedStream<T>(
-    query: string,
-    values: readonly unknown[] | undefined,
-    rows: AsyncIterable<T>,
-  ): AsyncGenerator<T> {
-    const startTime = performance.now();
-    let answeredAt: number | undefined;
-    try {
-      for await (const row of rows) {
-        answeredAt ??= performance.now();
-        yield row;
-      }
-    } catch (err) {
-      throw enrichError(err, this.logger, query, values);
-    } finally {
-      this.logger.logQuery(query, values, Math.round((answeredAt ?? performance.now()) - startTime));
-    }
-  }
-
-  /** Opens a transaction that holds this querier until `commitTransaction` or `rollbackTransaction`, whatever flow calls them. */
-  async beginTransaction(opts?: TransactionOptions): Promise<void> {
-    if (this.scopeHere()) {
-      throw new UqlUsageError('pending transaction');
-    }
-    await this.open(newScope(this, this.#slot), true, opts);
-  }
-
-  /** Strict: this is the check that catches a forgotten `beginTransaction`. */
-  async commitTransaction(): Promise<void> {
-    const held = this.#slot.held;
-    if (!held?.manual || held.scope.querier !== this) {
-      throw new UqlUsageError('not a pending transaction');
-    }
-    await this.close(true);
-    await runCallbacks(held.scope.onCommit);
-  }
-
-  /**
-   * Rolls back the transaction this querier holds, or does nothing when there is none: it is called from `catch`
-   * and `finally`, where the caller cannot know whether `beginTransaction` got far enough to open one. A
-   * transaction another flow's callback holds is waited for, and so has ended by then.
-   */
-  rollbackTransaction(): Promise<void> {
-    return this.close(false);
-  }
-
-  /** Opens a transaction on the engine, once `open` has claimed the connection for it. */
-  protected abstract openTransaction(opts?: TransactionOptions): Promise<void>;
-
-  /** Commits the open transaction on the engine, or rolls it back when `commit` is false. */
-  protected abstract endTransaction(commit: boolean): Promise<void>;
-
-  /**
-   * Closes a stream left open and rolls back an unfinished transaction, then hands the connection back,
-   * discarding it where it is unusable: the pool would otherwise take one still reading, or in a state the
-   * next borrower inherits. Never throws first, since `await using` has no other way to release.
-   */
-  async release(): Promise<void> {
-    await this.#stream?.return(undefined).catch((err: unknown) => {
-      this.logger.logError('closing an open stream failed; discarding the connection', err);
-      this.#unusable = true;
-    });
-    await this.serialize(async () => {
-      if (this.holds()) {
-        this.logger.logWarn('rolling back a transaction left open at release');
-        await this.end(false);
-      }
-    }).catch((err: unknown) => {
-      this.logger.logError('rollback failed; discarding the connection', err);
-    });
-    this.#released = true;
-    return this.enqueue(() => this.internalRelease(this.#unusable));
-  }
-
-  async [Symbol.asyncDispose](): Promise<void> {
-    return this.release();
-  }
-
-  /**
-   * Hands back what the querier holds, nothing where it holds no connection of its own. `discard` means the
-   * connection must not be reused; backends with a pool evict it instead.
-   */
-  protected async internalRelease(_discard: boolean): Promise<void> {}
 }

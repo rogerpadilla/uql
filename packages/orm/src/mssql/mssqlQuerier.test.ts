@@ -2,7 +2,15 @@ import { v7 as uuidv7 } from 'uuid';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { SqlQuerierPoolIt } from '../querier/abstractSqlQuerierPool-test.js';
 import { VectorQuerierIt } from '../querier/vectorQuerier-test.js';
-import { Company, createSpec, mssqlConnection, provisioningTimeout } from '../test/index.js';
+import {
+  Company,
+  createSpec,
+  mssqlConnection,
+  Parcel,
+  provisioningTimeout,
+  Shipment,
+  ShipmentLabel,
+} from '../test/index.js';
 import type { Type } from '../type/index.js';
 import { sql } from '../util/sql.js';
 import { MsSqlQuerierPool } from './mssqlQuerierPool.js';
@@ -11,6 +19,25 @@ class MsSqlQuerierIt extends VectorQuerierIt {
   /** A bare literal that wide is NUMERIC on SQL Server, which `tedious` reads as a float. */
   protected override wideIntegerSql() {
     return sql`SELECT CAST(9007199254740993 AS BIGINT) AS big`;
+  }
+
+  /** A list of children past the 2,100 values one statement binds is kept, linked and trimmed all the same. */
+  async shouldReplaceMoreChildrenThanAStatementBinds() {
+    const listed = Array.from({ length: 2_200 }, (_, at) => ({ name: `l${at}` }));
+    const id = await this.querier.insertOne(Shipment, {
+      name: 'wide',
+      parcels: listed.map(({ name }) => ({ content: name })),
+      labels: listed,
+    });
+    const of = { $where: { shipmentId: id } };
+    const kept = (await this.querier.findMany(Parcel, { $select: { id: true }, ...of })).slice(1);
+
+    await this.querier.updateOneById(Shipment, id, { parcels: kept });
+    expect(await this.querier.count(Parcel, of)).toBe(2_199);
+
+    const links = await this.querier.findMany(ShipmentLabel, of);
+    await this.querier.updateOneById(Shipment, id, { labels: links.slice(1).map(({ labelId }) => ({ id: labelId! })) });
+    expect(await this.querier.count(ShipmentLabel, of)).toBe(2_199);
   }
 
   /** `JSON_MODIFY` deletes a key it is given NULL for, so SQL Server refuses a null `$set`. */

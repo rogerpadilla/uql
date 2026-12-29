@@ -1,4 +1,3 @@
-import type { Querier } from '../type/index.js';
 import { asyncScope } from '../util/asyncScope.js';
 import { cachedIn } from '../util/object.util.js';
 
@@ -8,7 +7,7 @@ import { cachedIn } from '../util/object.util.js';
  * transactions, run one at a time.
  */
 export type TransactionScope = {
-  readonly querier: Querier;
+  readonly querier: object;
   readonly slot: TransactionSlot;
   readonly parent: TransactionScope | undefined;
   readonly onCommit: (() => unknown)[];
@@ -74,7 +73,7 @@ export function inTransaction<T>(scope: TransactionScope, callback: () => T): T 
   return transactions.run(scope, callback);
 }
 
-export function newScope(querier: Querier, slot: TransactionSlot, parent?: TransactionScope): TransactionScope {
+export function newScope(querier: object, slot: TransactionSlot, parent?: TransactionScope): TransactionScope {
   return { querier, slot, parent, onCommit: [], nested: Promise.resolve() };
 }
 

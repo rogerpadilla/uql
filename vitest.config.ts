@@ -64,6 +64,8 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['lcov', 'text', 'text-summary'],
       reportsDirectory: 'coverage',
+      // A failing run reports too, or Coveralls shows the Bun leg's figure alone.
+      reportOnFailure: true,
       include: ['packages/*/src/**/*.ts'],
       exclude: [
         'packages/orm/src/bunSql/**',

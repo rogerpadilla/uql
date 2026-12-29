@@ -45,7 +45,7 @@ export abstract class AbstractQuerierPool<Q extends Querier, D extends AbstractD
   }
 
   /** Whether this pool handed `querier` out: each pool builds a dialect of its own, which its queriers carry. */
-  private isOwn(querier: Querier): querier is Q {
+  private isOwn(querier: object): querier is Q {
     return 'dialect' in querier && querier.dialect === this.dialect;
   }
 

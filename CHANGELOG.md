@@ -2,8 +2,12 @@
 
 Newest first, `[yyyy-mm-dd]`. One short paragraph per group of related changes: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
-## [Unreleased]
+## [1.1.3] - 2026-12-29
 
+Upgrade if a one-to-one child has its parent's key as its own primary key: an update naming that key deleted every other parent's child.
+
+- **Fixed (querier):** an update replacing a child keyed by its parent's key deletes that parent's child alone. One listing more related rows than a statement binds, 2,098 on SQL Server, is written, where it was refused.
+- **Fixed (querier):** `findOneById` keeps a `$where` condition on the key itself, where the id replaced it.
 - The `mongodb` driver 8 is supported.
 
 ## [1.1.2] - 2026-12-29

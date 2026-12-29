@@ -948,6 +948,21 @@ export class Shipment extends BaseEntity {
   deletedAt?: number | null;
 }
 
+/** A crate and its seal, a one-to-one whose own key is its parent's: one column both keys the row and links it. */
+@Entity()
+export class Crate {
+  @Field(f.number().id()) id!: number;
+  @OneToOne(() => Seal, { mappedBy: (seal) => seal.crate, cascade: true }) seal?: Seal;
+}
+
+@Entity()
+export class Seal {
+  [idKey]?: 'crateId';
+  @Field(f.number().id()) crateId!: number;
+  @Field(f.string()) code!: string;
+  @OneToOne(() => Crate, { references: (seal) => seal.crateId }) crate?: Crate;
+}
+
 /** A child that cannot soft-delete, so a soft-deleted {@link Shipment} keeps it. */
 @Entity()
 export class Parcel extends BaseEntity {
