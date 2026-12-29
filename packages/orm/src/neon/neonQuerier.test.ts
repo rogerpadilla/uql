@@ -45,6 +45,11 @@ class NeonQuerierIt extends PostgresQuerierIt {
     super(neonPool);
   }
 
+  /** It sends the SQL of Postgres, which answers them all, through a proxy slow enough to time out. */
+  protected override hostileCallCount(): number {
+    return 40;
+  }
+
   async shouldSendAStatementAsOneHttpRequest() {
     await using querier = await this.neonPool.getQuerier();
 

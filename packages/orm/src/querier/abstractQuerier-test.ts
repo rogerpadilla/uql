@@ -3382,7 +3382,7 @@ export abstract class AbstractQuerierIt<
       include: [GuardedAuthor, GuardedNote],
       contextOf: () => ({ tenantCode: 'mine' }),
     });
-    const calls = hostileCalls(150);
+    const calls = hostileCalls(this.hostileCallCount());
     const answers = async () => {
       const answered: string[] = [];
       for (const some of chunk(calls, 10)) {
@@ -3417,7 +3417,12 @@ export abstract class AbstractQuerierIt<
 
     expect(await answers()).toEqual(before);
     // The calls are no use where every one of them is refused.
-    expect(before.filter((answer) => answer.startsWith('rows')).length).toBeGreaterThan(30);
+    expect(before.filter((answer) => answer.startsWith('rows')).length).toBeGreaterThan(calls.length / 5);
+  }
+
+  /** How many calls a hostile client makes: fewer where each is slow to answer. */
+  protected hostileCallCount(): number {
+    return 150;
   }
 
   async shouldReadNoRowWhereThePolicyContextIsMissing() {
