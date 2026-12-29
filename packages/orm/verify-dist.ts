@@ -197,24 +197,26 @@ function checkPeerReach(): void {
 // becoming reachable from a consumer entry. Four suffice - the SQL drivers share one core, so the
 // root moves with them. Deliberately per-entry and not a `dist` total: a total also counts
 // declarations, so JSDoc spends it and it has to be raised for documentation alone, which is noise
-// these budgets aren't. Each is the entry as measured plus 2%, rounded up to the next hundred, so
+// these budgets aren't. Each is the entry as measured on `.bun-version`'s Bun plus 2%, rounded up to the next hundred, so
 // raising one is deliberate - and the commit raising it says which module grew.
 const BUDGETS: Record<string, number> = {
   // The root is decorators, the column builders, types and helpers: no querier or dialect is reachable from it.
   // `defineView` derives a view's columns off its query (`viewColumns.ts`), which only it reaches; `tenant()` refuses a non-ref key.
   // A stored aggregate is typed and refused as its entity resolves (`storedAggregate.ts`, `filters.util.ts`).
   // A value type resolves its codec as its field registers (`valueCodec.ts`), with the text each column kind takes.
-  '.': 19_000,
+  // What a predicate reads is one walk (`whereReads.ts`), which a stored aggregate's filter goes through too.
+  '.': 19_600,
   // It carries the root, a stored aggregate's metadata included, and the value-type codec each edge applies.
   // Its querier reads written rows back against their policies (`heldWrite.ts`, `policyGraph.util.ts`, `whereReads.ts`).
-  './postgres': 61_300,
+  './postgres': 61_900,
   // The migrator fills a new materialized view after creating its table (`viewFills`), and generates the triggers
   // keeping a stored aggregate (`generatedTriggers.ts`), and the names `generate:from-db` settles (`sourceLiteral.ts`,
   // `entityCodeGenerator.ts`).
-  './migrate': 81_100,
+  './migrate': 82_800,
   // The client reads rows back by the entity's metadata (`http/wireRow.ts`), which any entity it is handed has loaded.
   // It resolves an entity's stored aggregates and value types as the root does.
-  './browser': 16_400,
+  // It leaves out what `wire` hides (`wire.util.ts`), and carries the root's walk of a predicate.
+  './browser': 17_000,
 };
 
 async function checkSizeBudgets(): Promise<void> {
