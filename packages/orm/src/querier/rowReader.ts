@@ -1,4 +1,4 @@
-import type { SelectTerm } from '../dialect/abstractSqlDialect.js';
+import type { SelectTerm } from '../dialect/readSqlDialect.js';
 import type { RawRow } from '../type/index.js';
 import { isRecord } from '../util/index.js';
 

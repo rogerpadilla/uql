@@ -156,6 +156,19 @@ export class MariaDialectSpec extends MySqlFamilySpec {
     );
   }
 
+  shouldDeduplicateInsideTheAggregate() {
+    const { sql } = this.exec((ctx) =>
+      this.dialect.find(ctx, MeasureUnitCategory, {
+        $select: { name: true },
+        $populate: { measureUnits: { $select: { name: true }, $distinct: true, $sort: { name: 1 } } },
+      }),
+    );
+
+    expect(sql).toContain(
+      "JSON_ARRAYAGG(DISTINCT JSON_OBJECT('name', `measureUnits`.`name`) ORDER BY `measureUnits`.`name`)",
+    );
+  }
+
   /** A joined row's columns go straight into the object, under their path. */
   shouldJoinAToOneInsideAToMany() {
     const { sql } = this.exec((ctx) =>

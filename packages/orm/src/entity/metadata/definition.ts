@@ -1,3 +1,4 @@
+import { readsBeyondRow } from '../../dialect/whereReads.js';
 import {
   type CheckOptions,
   type Column,
@@ -106,7 +107,7 @@ import {
 import { UqlUsageError } from '../../util/uqlError.js';
 import { type MemberRegistrations, ownRegistrations } from '../decorator/bag.js';
 import type { ViewSources } from './columnShape.js';
-import { fieldOf, queriedView, readsBeyondRow, relationOf } from './lookup.js';
+import { findField, fieldOf, queriedView, relationOf, findRelation } from './lookup.js';
 import { storedAggregate } from './storedAggregate.js';
 import { aggregateColumns, findColumns } from './viewColumns.js';
 
@@ -293,7 +294,7 @@ function assertSides<E>(meta: EntityMeta<E>, policy: PolicyMeta<E>): void {
       `'${entity.name}' has a policy pairing the row as found with the row as written: only a must holding updates alone may`,
     );
   }
-  if (readsBeyondRow(meta, transitions)) {
+  if (transitions.some((transition) => readsBeyondRow(meta, transition))) {
     throw new UqlUsageError(
       `'${entity.name}' has a policy pairing both rows through a relation or SQL: a transition reads the entity's own fields`,
     );
@@ -312,7 +313,7 @@ function buriedSide<E>(meta: EntityMeta<E>, where: unknown, buried = false): Row
     if (isRowSide(key) && buried) {
       return key;
     }
-    const deeper = buried || isRowSide(key) || key in meta.relations;
+    const deeper = buried || isRowSide(key) || !!findRelation(meta, key);
     const found = buriedSide(meta, value, deeper);
     if (found) {
       return found;
@@ -732,10 +733,12 @@ function settleRelations<E>(meta: EntityMeta<E>): void {
   }
   // A copy per entity: resolving a relation writes the columns it joins on into it, and those are the resolving
   // entity's, so one shared object would leave every later entity without them.
-  meta.relations = {
-    ...Object.fromEntries(definedEntries(inherited).map(([key, relation]) => [key, { ...relation }])),
-    ...meta.relations,
-  };
+  meta.relations = bareMap(
+    Object.fromEntries(
+      definedEntries<string, RelationMeta>(inherited).map(([key, relation]) => [key, { ...relation }]),
+    ),
+    meta.relations,
+  );
   meta.stage = 'settled';
 }
 
@@ -940,7 +943,7 @@ export function aggregatedFieldOf<E>(
     return undefined;
   }
   const target = getMeta(relationOf(meta, spec.relation).entity());
-  return { meta: target, field: target.fields[key] };
+  return { meta: target, field: findField(target, key) };
 }
 
 /** The codec a field's values convert by where it is read or compared: a relation aggregate's where it keeps its column. */
@@ -1025,8 +1028,13 @@ export function isTable(entity: AbstractType<object>): boolean {
   return !meta.abstract && !queriedView(meta);
 }
 
+/** `maps` merged into one with no prototype, so a key a client sends reads a member or nothing, never one of `Object`'s. */
+function bareMap<T extends object>(...maps: readonly object[]): T {
+  return Object.assign(Object.create(null), ...maps);
+}
+
 function emptyMeta<E>(entity: AbstractType<E>): EntityMeta<E> {
-  return { entity, ids: [], fields: {}, relations: {} };
+  return { entity, ids: [], fields: bareMap(), relations: bareMap() };
 }
 
 export function getMeta<E>(entity: AbstractType<E>): EntityMeta<E> {
@@ -1165,7 +1173,7 @@ function inferredJoin<E>(
     return references === undefined ? undefined : { references };
   }
   if (relOpts.cardinality === '1m') {
-    const back = definedEntries(registeredMeta(target).relations)
+    const back = definedEntries<string, RelationMeta>(registeredMeta(target).relations)
       .filter(([, relation]) => relation.cardinality === 'm1' && isA(meta.entity, relation.entity()))
       .map(([key]) => key);
     const mappedBy = onlyCandidate(at, back, 'be mapped by', `a relation to '${meta.entity.name}'`, 'mappedBy');
@@ -1219,7 +1227,7 @@ function fillInverseSide<E>(
   const relMeta = registeredMeta(relOpts.entity());
   const other = `'${relMeta.entity.name}.${mappedBy}'`;
 
-  if (relMeta.fields[mappedBy]) {
+  if (findField(relMeta, mappedBy)) {
     if (meta.ids.length > 1) {
       throw new UqlUsageError(
         `${at} is mapped by ${other}, one column, but the primary key of ` +
@@ -1232,7 +1240,7 @@ function fillInverseSide<E>(
     return relOpts.references;
   }
 
-  const owner: RelationRegistration | undefined = relMeta.relations[mappedBy];
+  const owner: RelationRegistration | undefined = findRelation(relMeta, mappedBy);
   if (!owner) {
     throw new UqlUsageError(
       `${at} is mapped by '${mappedBy}', which is neither a field nor a relation of '${relMeta.entity.name}'.`,
@@ -1457,7 +1465,7 @@ function extendMeta<E>(target: EntityMeta<E>, source: EntityMeta<E>): void {
       delete sourceFields[key];
     }
   }
-  target.fields = { ...sourceFields, ...target.fields };
+  target.fields = bareMap(sourceFields, target.fields);
   target.wire ??= source.wire;
 
   // Inherit user-defined filters from the parent (child overrides by name). The built-in soft-delete

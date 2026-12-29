@@ -1,8 +1,8 @@
 import type { IndexEntry, IndexSchema } from '../type/index.js';
 import { indexDistance, isVectorIndexType } from '../type/vector.js';
 import { declaredIndexName } from '../util/ddlExpression.util.js';
-import { fulltextConfig } from '../util/dialect.util.js';
 import { indexEntryNamePart, isStored, type StoredEntry, storedColumns } from '../util/indexEntry.util.js';
+import { fulltextConfig } from '../util/search.util.js';
 import { NAME_HASH_LENGTH, TABLE_SEPARATOR } from '../util/sql.util.js';
 import { matchByKey } from './matchByKey.js';
 import type { IndexNode, TableNode } from './types.js';

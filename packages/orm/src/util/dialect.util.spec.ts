@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { withContext } from '../context/context.js';
 import { Entity, f, Field, getMeta } from '../entity/index.js';
+import { guardWrite } from '../querier/guardWrite.js';
 import { type Item, User } from '../test/entityMock.js';
 import type {
   Json,
@@ -11,29 +12,25 @@ import type {
   QueryWhere,
   StatementOptions,
 } from '../type/index.js';
+import { parseGroupMap } from './aggregate.util.js';
 import { $context } from './contextRefs.js';
 import {
   applyFilters,
   isSelectList,
   fillOnFields,
   filterFieldKeys,
-  findVectorIndex,
-  foldJson,
-  writesKeys,
-  fulltextWeights,
   getFieldCallbackValue,
-  guardWrite,
   insertShapeOf,
   isCascadable,
   normalizeScalarFieldSelection,
-  parseGroupMap,
-  textSearchFields,
   deletionOf,
   accessOf,
   foundRowAssigned,
   keepsFoundRow,
 } from './dialect.util.js';
 import { withDeleted } from './filters.util.js';
+import { foldJson, writesKeys } from './jsonUpdate.util.js';
+import { findVectorIndex, fulltextWeights, textSearchFields } from './search.util.js';
 import { sql } from './sql.js';
 
 @Entity({
@@ -288,6 +285,16 @@ it('should leave a write payload free of a policy holding reads alone', () => {
   const rows: Published[] = [{ status: 'draft' }];
   guardWrite(getMeta(Published), rows, 'insert');
   expect(rows).toEqual([{ status: 'draft' }]);
+});
+
+it('should take a date the row sets as the one its policy pins, by its instant', () => {
+  @Entity({ policies: [{ must: { from: new Date(0) } }] })
+  class Dated {
+    @Field(f.number().autoIncrement()) id?: number;
+    @Field(f.date()) from!: Date;
+  }
+  expect(guardWrite(getMeta(Dated), [{ from: new Date(0) }], 'insert')).toBeUndefined();
+  expect(() => guardWrite(getMeta(Dated), [{ from: new Date(1) }], 'insert')).toThrow("row sets 'from'");
 });
 
 it('should let a policy holding under the context reach every row, merging nothing', () => {

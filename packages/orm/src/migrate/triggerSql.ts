@@ -7,6 +7,7 @@ import {
   type RowSide,
   type PolicyWhere,
   type TriggerMetaWhere,
+  OperandSql,
   QuerySql,
   type QueryWhere,
   type TriggerEvent,
@@ -255,8 +256,7 @@ function condition<E>(
   operand: boolean,
 ): string {
   if (typeof where === 'function') {
-    const sql = dialect.compileDdl(where(...rows), meta.entity);
-    return operand ? `(${sql})` : sql;
+    return dialect.compileDdl(where(...rows), meta.entity, { operand });
   }
   return sidedSql(dialect, meta, where, names, operand);
 }
@@ -288,7 +288,7 @@ function sidedParts<E>(
 ): (QueryWhere<E> | QuerySql)[] {
   const entries = Object.entries(where).filter(([, value]) => value !== undefined);
   const onRow = (row: QueryWhere<E>, side: RowSide, beside: boolean) =>
-    new QuerySql(() =>
+    new OperandSql(() =>
       dialect.compileDdl(row, meta.entity, { escapedPrefix: `${names[side]}.`, operand: operand || beside }),
     );
   return entries.map(([key, value]): QueryWhere<E> | QuerySql => {

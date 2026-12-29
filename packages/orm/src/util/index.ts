@@ -1,4 +1,7 @@
+export * from './aggregate.util.js';
 export * from './dialect.util.js';
+export * from './jsonUpdate.util.js';
+export * from './search.util.js';
 export * from './query.util.js';
 export * from './field.util.js';
 export * from './fieldOption.util.js';

@@ -1,8 +1,8 @@
 import type { IndexNode } from '../../schema/types.js';
 import { type IndexEntry, type IndexValueType, isVectorIndexType } from '../../type/index.js';
-import { fulltextConfig } from '../../util/dialect.util.js';
 import { jsonPathKeys } from '../../util/field.util.js';
 import { isElementsType } from '../../util/indexEntry.util.js';
+import { fulltextConfig } from '../../util/search.util.js';
 import { memberSource, quoted, sqlTag } from './sourceLiteral.js';
 
 /** What building an `indexes` entry's source needs besides the index itself. */
@@ -51,7 +51,7 @@ const INDEX_OPTION_SOURCE = {
   // Written by `buildIndexEntrySource` ahead of the rest, as the bare string when it is alone.
   name: null,
   unique: (index) => (index.unique ? ['unique: true'] : []),
-  type: (index) => (writesType(index) ? [`type: '${index.type}'`] : []),
+  type: (index) => (writesType(index) ? [`type: ${quoted(index.type)}`] : []),
   distance: (index) => (isVectorIndexType(index.type) && index.distance ? [`distance: '${index.distance}'`] : []),
   m: (index) => (index.m === undefined ? [] : [`m: ${index.m}`]),
   efConstruction: (index) => (index.efConstruction === undefined ? [] : [`efConstruction: ${index.efConstruction}`]),
@@ -80,7 +80,7 @@ const INDEX_OPTION_SOURCE = {
  * index. So is a vector type whose distance introspection could not recover, since an index entry requires a
  * `distance` beside a vector type and would not compile without one.
  */
-function writesType(index: IndexNode): boolean {
+function writesType(index: IndexNode): index is IndexNode & Required<Pick<IndexNode, 'type'>> {
   return (
     index.type !== undefined &&
     index.type !== 'btree' &&

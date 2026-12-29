@@ -1,7 +1,7 @@
 import { getContext } from '../context/context.js';
-import type { SelectTerm } from '../dialect/abstractSqlDialect.js';
 import { AGGREGATE_VALUE_ALIAS, KEY_DEFAULT_ALIAS, TOTAL_ALIAS } from '../dialect/aliases.js';
 import type { AbstractSqlDialect } from '../dialect/index.js';
+import type { SelectTerm } from '../dialect/readSqlDialect.js';
 import { getMeta } from '../entity/index.js';
 import { generatedKeyOf, idOf, namesKey, soleId } from '../entity/metadata/definition.js';
 import type {
@@ -204,11 +204,9 @@ export abstract class AbstractSqlQuerier<Tx extends TransactionHandle = Transact
   protected executeBatch?(statements: readonly BoundStatement[]): Promise<SqlExecution[]>;
 
   /**
-   * The one path every statement takes, alone or as a list answering a result each, all or none: one request where
-   * the driver has {@link executeBatch}, a failure tagged with the statement it names; else in turn, in a transaction
-   * where `atomic` (a split write) asks for one, opened before the queue is taken, which its `BEGIN` waits on. A
-   * context the database's policies read is bound ahead of them, in the same request where the driver sends lists;
-   * else in a transaction opened for it, which scopes the binding.
+   * The one path every statement takes, a list answering a result each, all or none: one request where the driver has
+   * {@link executeBatch}, else in turn, in a transaction where `atomic` (a split write) asks for one. A context the
+   * database's policies read is bound ahead of them, in the same request or in a transaction opened to scope it.
    */
   protected async runStatements(
     statements: readonly BoundStatement[],
@@ -231,8 +229,11 @@ export abstract class AbstractSqlQuerier<Tx extends TransactionHandle = Transact
    */
   private async pendingBinding(ask: (sql: string) => Promise<SqlExecution>): Promise<BoundStatement | undefined> {
     const held = this.scopeHere() !== undefined;
-    const { entries, bound } = nextBinding(held ? this.#bound : NOTHING_BOUND, getContext());
-    if (entries.length && this.bindsContext()) {
+    const context = getContext();
+    const before = held ? this.#bound : NOTHING_BOUND;
+    const { entries, bound } = nextBinding(before, context);
+    // An empty context is a caller nothing is known of, held as any other: only no context at all is the owner's.
+    if (context && before.context !== context) {
       await this.assertHeldToPolicies(ask, roleOf(entries, this.dialect.policies.role));
     }
     if (held) {
@@ -467,10 +468,7 @@ export abstract class AbstractSqlQuerier<Tx extends TransactionHandle = Transact
     this.assertBindBudget(ctx.values);
     await this.lazyConnect();
     // The stream holds the querier for its loop, so its leading statements run on the connection directly.
-    const binding =
-      this.scopeHere() && this.dialect.policies.database
-        ? await this.pendingBinding((sql) => this.execute(sql))
-        : undefined;
+    const binding = this.dialect.policies.database ? await this.pendingBinding((sql) => this.execute(sql)) : undefined;
     for (const { sql, values } of binding ? [binding, ...tuning] : tuning) {
       await this.timed(sql, values, () => this.execute(sql, values));
     }

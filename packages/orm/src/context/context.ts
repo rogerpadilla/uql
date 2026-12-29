@@ -1,11 +1,18 @@
-import type { UqlContext } from '../type/index.js';
+import type { EntityMeta, QueryWhere, UqlContext } from '../type/index.js';
 import { asyncScope } from '../util/asyncScope.js';
 
+/** What a scope on an entity leaves out while rows just written are checked, `undefined` where none of them are its. */
+type OtherRows = <E>(meta: EntityMeta<E>) => QueryWhere<E> | undefined;
+
 /**
- * The active async flow's {@link UqlContext} (per request/transaction), and whether its statements are built and run
- * past every policy, at every scope they open. One scope, so a flow carries one store.
+ * The active async flow's {@link UqlContext} (per request/transaction), whether its statements are built and run past
+ * every policy, at every scope they open, and the rows a check of them reads past. One scope, so a flow carries one store.
  */
-const flowScope = asyncScope<{ readonly context: UqlContext; readonly past?: true }>();
+const flowScope = asyncScope<{
+  readonly context: UqlContext | undefined;
+  readonly past?: true;
+  readonly others?: OtherRows;
+}>();
 
 /**
  * Runs `callback` with a {@link UqlContext} parameterized filters read, across `await`s and transactions.
@@ -15,14 +22,19 @@ export function withContext<T>(context: UqlContext, callback: () => T): T {
   return flowScope.run({ ...flowScope.get(), context }, callback);
 }
 
-/** Runs `work` past every policy, under its context: the querier's own read-back of what a policy check settled. */
-export function pastPolicies<T>(work: () => T): T {
-  return flowScope.run({ context: getContext() ?? {}, past: true }, work);
+/** Runs `work` with no context at all and past every policy, as the refresh of a materialized view computes every row. */
+export function underNoCaller<T>(work: () => T): T {
+  return flowScope.run({ context: undefined, past: true }, work);
 }
 
-/** Runs `work` under no caller, past every policy, as a materialized view's refresh computes every row. */
-export function underNoCaller<T>(work: () => T): T {
-  return withContext({}, () => pastPolicies(work));
+/** Runs `work`, the check of rows just written, with every relation it reads finding none of them, so none vouches for itself. */
+export function besideRowsWritten<T>(others: OtherRows, work: () => T): T {
+  return flowScope.run({ context: getContext(), others }, work);
+}
+
+/** What a relation's scope on `meta` leaves out here: the rows {@link besideRowsWritten} checks, if they are its. */
+export function otherRows<E>(meta: EntityMeta<E>): QueryWhere<E> | undefined {
+  return flowScope.get()?.others?.(meta);
 }
 
 /** Whether a statement built here reads past every policy. */

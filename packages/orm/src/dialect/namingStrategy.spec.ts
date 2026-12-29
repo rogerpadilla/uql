@@ -23,6 +23,10 @@ describe('Naming Strategy SQL Generation', () => {
       expect(ctx.sql).toContain('INSERT INTO "user_profile_dialect" ("first_name", "last_name")');
     });
 
+    it('should translate a field whose name is left undefined', () => {
+      expect(dialect.resolveColumnName('nickName', { name: undefined })).toBe('nick_name');
+    });
+
     it('should respect explicit names', () => {
       const ctx = dialect.createContext();
       dialect.insert(ctx, UserProfileDialect, { explicitField: 'value' });

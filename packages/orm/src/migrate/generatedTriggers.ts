@@ -5,6 +5,7 @@ import {
   aggregateDeltaKey,
 } from '../dialect/aliases.js';
 import type { AbstractSqlDialect } from '../dialect/index.js';
+import { joinsByAnd } from '../dialect/operators.js';
 import { getMeta } from '../entity/metadata/definition.js';
 import type {
   AbstractType,
@@ -18,10 +19,11 @@ import type {
   StoredAggregateMeta,
   TriggerEvent,
 } from '../type/index.js';
+import { OperandSql } from '../type/querySql.js';
 import { stampEvents } from '../util/field.util.js';
 import { definedEntries } from '../util/object.util.js';
 import { parentJoins } from '../util/relationQuery.util.js';
-import { refs, sql } from '../util/sql.js';
+import { sql } from '../util/sql.js';
 import { written } from '../util/triggerWrite.js';
 import { firesPerStatement, type GeneratedTrigger, rowNames } from './triggerSql.js';
 
@@ -95,8 +97,8 @@ type SpelledParts = {
   readonly joins: readonly { readonly parentKey: string; readonly held: (row: string) => string }[];
   /** What a row adds to the aggregate: one, or its summed value. */
   readonly value: (row: string) => string;
-  /** Whether a row counts, empty where every row does. */
-  readonly holds: (row: string) => string;
+  /** Whether a row counts, empty where every row does, bracketed where it stands `beside` another term. */
+  readonly holds: (row: string, beside: boolean) => string;
   readonly names: Readonly<Record<'$new' | '$old', string>>;
 };
 
@@ -116,7 +118,10 @@ function spelledParts(
       held: (row) => `${row}.${dialect.escapedColumnName(rows, join.column)}`,
     })),
     value: (row) => (field ? `COALESCE(${row}.${dialect.escapedColumnName(rows, field)}, 0)` : '1'),
-    holds: (row) => (counted ? dialect.compileDdl(where, rows.entity, { escapedPrefix: `${row}.` }) : ''),
+    holds: (row, beside) =>
+      counted
+        ? dialect.compileDdl(where, rows.entity, { escapedPrefix: `${row}.`, operand: beside && !joinsByAnd(where) })
+        : '',
     names,
   };
 }
@@ -129,7 +134,7 @@ function statementDelta(dialect: AbstractSqlDialect, parts: SpelledParts, write:
   const changes = WRITE_SIDES[write]
     .map(([side, sign]) => {
       const row = names[side];
-      const filter = holds(row);
+      const filter = holds(row, false);
       const keys = joins.map((join, i) => `${join.held(row)} ${key(i)}`).join(', ');
       return `SELECT ${keys}, ${sign}${value(row)} ${id(AGGREGATE_VALUE_ALIAS)} FROM ${row}${filter && ` WHERE ${filter}`}`;
     })
@@ -153,7 +158,7 @@ function rowDelta(parts: SpelledParts, write: Write): string {
   const rows = WRITE_SIDES[write].map(([side, sign]) => ({ row: names[side], sign }));
   const share = rows
     .map(({ row, sign }) => {
-      const filter = holds(row);
+      const filter = holds(row, true);
       return `CASE WHEN ${joined(row)}${filter && ` AND ${filter}`} THEN ${sign}${value(row)} ELSE 0 END`;
     })
     .join(' + ');
@@ -227,13 +232,12 @@ function stampBody<E extends object>(
     const target = newRow[key];
     return triggers.body === 'function' ? sql`${target} := ${expression};` : sql`SET ${target} = ${expression};`;
   }
-  const table = refs(entity);
-  const keyed = meta.ids.map((id) => sql`${table[id]} = ${newRow[id]}`);
+  const keyed = meta.ids.map((id) => [id, newRow[id]]);
   // Read through the write's own qualifier, as `keyed` is: `inserted` holds the same column name.
-  const differs = sql(({ ctx, escapedPrefix }) =>
+  const differs = new OperandSql(({ ctx, escapedPrefix }) =>
     ctx.append(dialect.neExpr(`${escapedPrefix}${dialect.escapedColumnName(meta, key)}`, stamped)),
   );
-  const where = { $and: [...keyed, differs] };
+  const where = { ...Object.fromEntries(keyed), $and: [differs] };
   const restated = written({ kind: 'update', entity, set: { [key]: expression }, where });
   const { reentryGuard } = dialect.features.triggers;
   return reentryGuard ? sql`${sql(() => reentryGuard)}\n${restated}` : restated;

@@ -1,3 +1,4 @@
+import { findField, findRelation } from '../entity/metadata/lookup.js';
 import type {
   CursorPage,
   EntityMeta,
@@ -9,10 +10,11 @@ import type {
 } from '../type/index.js';
 import { DATE_PRECISION } from '../util/date.js';
 import { declaredIndexes } from '../util/ddlExpression.util.js';
-import { isSelectList, isVectorSearch, normalizeScalarFieldSelection } from '../util/dialect.util.js';
-import { subqueryAggregateOf, declaresNotNull, fieldFamily, isFieldKey } from '../util/field.util.js';
+import { isSelectList, normalizeScalarFieldSelection } from '../util/dialect.util.js';
+import { subqueryAggregateOf, declaresNotNull, fieldFamily } from '../util/field.util.js';
 import { entityName, getKeys } from '../util/object.util.js';
 import { keySet, parseSortDirection, sortOf, whereAnd, whereAnyOf, whereWith } from '../util/query.util.js';
+import { isVectorSearch } from '../util/search.util.js';
 import { fnv1a } from '../util/string.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { type CursorKey, mintCursor, readCursor } from './cursor.js';
@@ -137,10 +139,10 @@ function pageOrder<E>(meta: EntityMeta<E>, q: QueryKeyset<E>, nullsSortLowest: b
     if (key === '$text') {
       throw refuse('a relevance is scored per row, not stored on it');
     }
-    const field = meta.fields[key];
-    if (!field || !isFieldKey(meta, key)) {
+    const field = findField(meta, key);
+    if (!field) {
       throw refuse(
-        meta.relations[key]
+        findRelation(meta, key)
           ? "a relation's value is read through a join that its filter would not keep"
           : 'a cursor compares fields, and this is none',
       );
@@ -173,7 +175,7 @@ function pageOrder<E>(meta: EntityMeta<E>, q: QueryKeyset<E>, nullsSortLowest: b
  */
 function totalPrefix<E>(meta: EntityMeta<E>, order: readonly PageKey<E>[]): PageKey<E>[] {
   const notNull = (key: string) => {
-    const field = meta.fields[key];
+    const field = findField(meta, key);
     return field !== undefined && declaresNotNull(field);
   };
   const uniques: readonly (readonly string[])[] = [

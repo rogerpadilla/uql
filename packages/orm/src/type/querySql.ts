@@ -82,6 +82,9 @@ export class QuerySql {
   }
 }
 
+/** SQL uql writes as an operand already: one term, or terms joined by `AND` alone. Any other is bracketed beside others. */
+export class OperandSql extends QuerySql {}
+
 /** Writes `statement` into `opts.ctx`. The alias is the projection's to write, after the term. */
 export function renderSql(statement: QuerySql, opts: QuerySqlRenderOptions): void {
   const emitted = statement[SQL_FN](opts);

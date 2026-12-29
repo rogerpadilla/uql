@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { SelectTerm } from '../dialect/abstractSqlDialect.js';
 import { DECODERS } from '../dialect/hydrateColumn.js';
+import type { SelectTerm } from '../dialect/readSqlDialect.js';
 import type { Except, RawRow } from '../type/index.js';
 import { rowReader } from './rowReader.js';
 
@@ -68,8 +68,8 @@ describe('rowReader', () => {
     });
   });
 
-  it("should decode a `*`'s fields by key, the columns it reads not being named", () => {
-    const projection: SelectTerm[] = [{ sql: '*', bare: true, decodes: [['active', DECODERS.boolean]] }];
+  it("should decode an aggregate's aliases by key, its columns written as one term", () => {
+    const projection: SelectTerm[] = [{ sql: 'id, active', decodes: [['active', DECODERS.boolean]] }];
 
     expect(read(projection, { id: 1, active: 0 })).toEqual({ id: 1, active: false });
   });

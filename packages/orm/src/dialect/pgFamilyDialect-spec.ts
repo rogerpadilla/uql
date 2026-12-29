@@ -32,6 +32,12 @@ class OwnedDoc {
 }
 
 export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
+  protected override expectAnObjectBound() {
+    const $where: object = { name: { $eq: { id: 1 }, $in: [{ id: 2 }] } };
+    const { values } = this.exec((ctx) => this.dialect.find(ctx, User, { $where }));
+    expect(JSON.stringify(values)).toContain(JSON.stringify('{"id":1}'));
+  }
+
   protected override textRef(column: string): string {
     return `${column}::text`;
   }
@@ -176,12 +182,6 @@ export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
    * and any column a record omits (the missing id in row 2, the missing email in row 1) inserts its
    * database default.
    */
-
-  /**
-   * A mixed batch: columns are the union across records (first-seen order), an explicit id is kept,
-   * and any column a record omits (the missing id in row 2, the missing email in row 1) inserts its
-   * database default.
-   */
   override shouldInsertManyWithHeterogeneousColumns() {
     const { sql: statement, values } = this.exec((ctx) =>
       this.dialect.insert(ctx, User, [
@@ -320,8 +320,6 @@ export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
   }
 
   /** A RETURNING clause on every insert, unlike the base's `firstId` (MySQL) expectation. */
-
-  /** A RETURNING clause on every insert, unlike the base's `firstId` (MySQL) expectation. */
   override shouldInsertManyWithSpecifiedIdsAndOnInsertIdAsDefault() {
     const { sql: statement, values } = this.exec((ctx) =>
       this.dialect.insert(ctx, TaxCategory, [
@@ -362,8 +360,6 @@ export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
     expect(res.sql).toBe(`SELECT "id" FROM "User" WHERE "name" = $1 AND "companyId" = ANY($2)${this.pgr(10)}`);
     expect(res.values).toEqual(['some', ['1', '2', '3']]);
   }
-
-  /** Same `$or`/`$and` composition as the base, but `$in` shorthand binds via `= ANY(...)`. */
 
   /** Same `$or`/`$and` composition as the base, but `$in` shorthand binds via `= ANY(...)`. */
   override shouldFind$orAnd$and() {
@@ -443,55 +439,9 @@ export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
     expect(res4.values).toEqual(['1', '1', 'e', ['a', 'b', 'c'], 'abc@example.com']);
   }
 
-  /** The `$in` sub-case binds via `= ANY(...)`, unlike the base's `IN (?, ?)`. */
-
-  /** The `$in` sub-case binds via `= ANY(...)`, unlike the base's `IN (?, ?)`. */
-  override shouldFind$whereRaw() {
-    let res = this.exec((ctx) =>
-      this.dialect.find(ctx, Item, {
-        $select: { creatorId: true },
-        $where: { $and: [{ companyId: '1' }, sql`SUM(salePrice) > 500`] },
-      }),
-    );
-    expect(res.sql).toBe('SELECT "creatorId" FROM "Item" WHERE "companyId" = $1 AND SUM(salePrice) > 500');
-    expect(res.values).toEqual(['1']);
-
-    res = this.exec((ctx) =>
-      this.dialect.find(ctx, Item, {
-        $select: { id: true },
-        $where: { $or: [{ companyId: '1' }, { id: '5' }, sql`SUM(salePrice) > 500`] },
-      }),
-    );
-    expect(res.sql).toBe('SELECT "id" FROM "Item" WHERE "companyId" = $1 OR "id" = $2 OR SUM(salePrice) > 500');
-    expect(res.values).toEqual(['1', '5']);
-
-    res = this.exec((ctx) =>
-      this.dialect.find(ctx, Item, {
-        $select: { id: true },
-        $where: { $or: [{ id: '1' }, sql`SUM(salePrice) > 500`] },
-      }),
-    );
-    expect(res.sql).toBe('SELECT "id" FROM "Item" WHERE "id" = $1 OR SUM(salePrice) > 500');
-    expect(res.values).toEqual(['1']);
-
-    res = this.exec((ctx) =>
-      this.dialect.find(ctx, Item, {
-        $select: { id: true },
-        $where: { $or: [sql`SUM(salePrice) > 500`, { id: '1' }, { companyId: '1' }] },
-      }),
-    );
-    expect(res.sql).toBe('SELECT "id" FROM "Item" WHERE SUM(salePrice) > 500 OR "id" = $1 OR "companyId" = $2');
-    expect(res.values).toEqual(['1', '1']);
-
-    res = this.exec((ctx) =>
-      this.dialect.find(ctx, Item, {
-        $select: { id: true },
-        $where: { $and: [sql`SUM(salePrice) > 500`] },
-      }),
-    );
-    expect(res.sql).toBe('SELECT "id" FROM "Item" WHERE SUM(salePrice) > 500');
-
-    res = this.exec((ctx) =>
+  /** Binds via `= ANY(...)`, unlike the base's `IN (?, ?)`. */
+  override shouldFind$inUnder$or() {
+    const res = this.exec((ctx) =>
       this.dialect.find(ctx, Item, {
         $select: { creatorId: true },
         $where: { $or: [{ id: { $in: ['1', '2'] } }, { code: 'abc' }] },
@@ -500,8 +450,6 @@ export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
     expect(res.sql).toBe('SELECT "creatorId" FROM "Item" WHERE "id" = ANY($1) OR "code" = $2');
     expect(res.values).toEqual([['1', '2'], 'abc']);
   }
-
-  /** `$not` on an array value goes through the same `= ANY(...)` array binding as `$in`. */
 
   /** `$not` on an array value goes through the same `= ANY(...)` array binding as `$in`. */
   override shouldFind$not() {
@@ -581,8 +529,6 @@ export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
   }
 
   /** A JSONB column always binds with an explicit cast, even for `null`. */
-
-  /** A JSONB column always binds with an explicit cast, even for `null`. */
   override shouldUpdateWithJsonNull() {
     const { sql: statement, values } = this.exec((ctx) =>
       this.dialect.update(
@@ -598,8 +544,6 @@ export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
     expect(statement).toBe('UPDATE "Company" SET "kind" = $1::jsonb, "updatedAt" = $2 WHERE "id" = $3');
     expect(values).toEqual([null, 123, '1']);
   }
-
-  /** `$in`/`$nin` inside `$having` also bind as a native array via `= ANY`/`<> ALL`. */
 
   /** `$in`/`$nin` inside `$having` also bind as a native array via `= ANY`/`<> ALL`. */
   override shouldAggregateWithHavingIn() {

@@ -1,5 +1,6 @@
 import type { EntityMeta, FieldOptions, QueryAggregate, ViewFind } from '../../type/index.js';
-import { normalizeScalarFieldSelection, parseGroupMap } from '../../util/dialect.util.js';
+import { parseGroupMap } from '../../util/aggregate.util.js';
+import { normalizeScalarFieldSelection } from '../../util/dialect.util.js';
 import { aggregateShape, fieldShape, type Shape, type ViewSources } from './columnShape.js';
 import { relationOf } from './lookup.js';
 

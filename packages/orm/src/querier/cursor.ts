@@ -1,4 +1,5 @@
 import { fieldCodecOf } from '../entity/metadata/definition.js';
+import { findField } from '../entity/metadata/lookup.js';
 import type { EntityMeta, FieldKey } from '../type/index.js';
 import { entityName, getKeys, isRecord } from '../util/object.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
@@ -56,7 +57,7 @@ function encodeValue<E>(meta: EntityMeta<E>, key: FieldKey<E>, value: unknown): 
     return null;
   }
   // A value-typed key carries the column's own value, as the `$where` it becomes compares it.
-  const codec = fieldCodecOf(meta, meta.fields[key]);
+  const codec = fieldCodecOf(meta, findField(meta, key));
   if (codec) {
     value = codec.to(value);
   }

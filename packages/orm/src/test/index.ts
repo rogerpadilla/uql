@@ -1,5 +1,6 @@
 export * from './connections.js';
 export * from './entityMock.js';
+export * from './hostileCalls.js';
 export * from './it.util.js';
 export * from './loadTsDefaultExport.js';
 export * from './mockQuerier.js';

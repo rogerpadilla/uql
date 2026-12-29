@@ -202,6 +202,97 @@ export class TenantNote {
   title?: string | null;
 }
 
+/** Members invite: a member is written into a club by one it already lists, never by the row being written. */
+@Entity()
+export class InviteClub {
+  @Field(f.string().id().onInsert(uuidv7))
+  id?: string;
+
+  @OneToMany(() => InviteMember, { mappedBy: (member) => member.club })
+  members?: InviteMember[];
+}
+
+@Entity({
+  policies: [
+    { allow: {}, ops: ['read', 'delete'] },
+    { allow: { club: { members: { userId: $context.userId } } }, ops: ['insert', 'update'] },
+    { allow: {}, when: { system: true } },
+  ],
+})
+export class InviteMember {
+  @Field(f.string().id().onInsert(uuidv7))
+  id?: string;
+
+  @Field(f.references(() => InviteClub).nullable())
+  clubId?: string | null;
+
+  @Field(f.string().nullable())
+  userId?: string | null;
+
+  @Field(f.string().nullable())
+  nick?: string | null;
+
+  @ManyToOne(() => InviteClub, { references: (member) => member.clubId })
+  club?: InviteClub;
+}
+
+/** Locked by its version, and held to the members its club lists: a write reading a relation beside its lock. */
+@Entity({
+  policies: [{ allow: { club: { members: { userId: $context.userId } } } }, { allow: {}, when: { system: true } }],
+})
+export class InviteCard {
+  [versionKey]?: 'version';
+
+  @Field(f.string().id().onInsert(uuidv7))
+  id?: string;
+
+  @Field(f.references(() => InviteClub).nullable())
+  clubId?: string | null;
+
+  @Field(f.string().nullable())
+  title?: string | null;
+
+  @Field(f.version())
+  version?: number;
+
+  @ManyToOne(() => InviteClub, { references: (card) => card.clubId })
+  club?: InviteClub;
+}
+
+/** What an API hides: a column of another name kept off the wire, and, under a policy, another tenant's rows. */
+@Entity()
+export class GuardedAuthor {
+  @Field(f.string().id().onInsert(uuidv7))
+  id?: string;
+
+  @Field(f.string().nullable())
+  name?: string | null;
+
+  @Field(f.string().nullable().name('secret_code').wire(false))
+  secret?: string | null;
+
+  @OneToMany(() => GuardedNote, { mappedBy: (note) => note.author })
+  notes?: GuardedNote[];
+}
+
+@Entity({ policies: [{ allow: { tenantId: $context.tenantCode } }, { allow: {}, when: { system: true } }] })
+export class GuardedNote {
+  @Field(f.string().id().onInsert(uuidv7))
+  id?: string;
+
+  @Field(f.string().nullable())
+  tenantId?: string | null;
+
+  @Field(f.string().nullable())
+  title?: string | null;
+
+  @Field(f.references(() => GuardedAuthor).nullable())
+  authorId?: string | null;
+
+  @ManyToOne(() => GuardedAuthor, { references: (note) => note.authorId })
+  author?: GuardedAuthor;
+}
+
 /** A policy holding writes alone: anyone reads a note, only its author writes it. */
 @Entity({
   policies: [

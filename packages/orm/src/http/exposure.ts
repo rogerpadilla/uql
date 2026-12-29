@@ -1,4 +1,5 @@
 import { getMeta } from '../entity/metadata/definition.js';
+import { findMember, findRelation } from '../entity/metadata/lookup.js';
 import {
   type AbstractType,
   type EntityAccess,
@@ -7,14 +8,15 @@ import {
   opDoes,
   QUERIER_OPS,
   SAVES,
-  type RelationMeta,
   type Type,
-  type Wire,
 } from '../type/index.js';
 import { isCascadable } from '../util/dialect.util.js';
-import { fieldKeys, isFieldKey } from '../util/field.util.js';
-import { isPlainObject, isRecord } from '../util/object.util.js';
-import { UqlSecurityError, type UqlErrorPath } from '../util/uqlError.js';
+import { isOperatorKey, isPlainObject, isRecord } from '../util/object.util.js';
+import { keySet } from '../util/query.util.js';
+import { holdsForeignKey } from '../util/relationQuery.util.js';
+import { textSearchFields } from '../util/search.util.js';
+import { UqlSecurityError, type UqlErrorPath, UqlUsageError } from '../util/uqlError.js';
+import { takes, unreadableFields } from '../util/wire.util.js';
 import { chain, type EntityMiddleware, isCallOf } from './apiCall.js';
 import { API_OPS, type ApiOp } from './wireCall.js';
 
@@ -62,16 +64,10 @@ function isFieldWrite(access: EntityAccess): access is FieldAccess {
   return access === 'insert' || access === 'update';
 }
 
-/** The relation `key` names on `meta`, a client's key included: an own key alone, never one of `Object`'s. */
-function relationAt<E>(meta: EntityMeta<E>, key: string): RelationMeta | undefined {
-  const relations: Readonly<Record<string, RelationMeta | undefined>> = meta.relations;
-  return Object.hasOwn(relations, key) ? relations[key] : undefined;
-}
-
 /**
  * Refuses what a client's call reaches that the API does not expose: the op on its entity, a relation to an entity
  * it does not serve, and a member at any depth of the query (read) or the rows it writes. Every `$` clause holds
- * keys of the entity it sits on.
+ * keys of the entity it sits on, so a query's key naming no member is refused; a row's is dropped by the querier.
  */
 export function assertExposed<E extends object>(
   meta: EntityMeta<E>,
@@ -82,6 +78,10 @@ export function assertExposed<E extends object>(
 ): void {
   const needs = QUERIER_OPS[op];
   assertOps(meta, needs, served);
+  if ('byId' in API_OPS[op]) {
+    // Naming a row by a key asks whether it is there, as filtering by it does.
+    walk(meta, keySet<E>(meta.ids), ['read'], served, ['id']);
+  }
   walk(meta, query, ['read'], served, ['query']);
   walk(meta, payload, needs.filter(isFieldWrite), served, ['payload']);
 }
@@ -104,7 +104,7 @@ function assertOps<E extends object>(
 function membersOf(path: UqlErrorPath): string {
   return path
     .slice(1)
-    .filter((key) => typeof key === 'string' && !key.startsWith('$'))
+    .filter((key) => typeof key === 'string' && !isOperatorKey(key))
     .join('.');
 }
 
@@ -124,19 +124,25 @@ function walk<E extends object>(
   }
   const writing = !needs.includes('read');
   for (const [key, value] of Object.entries(sent)) {
-    if (key.startsWith('$')) {
+    if (isOperatorKey(key)) {
+      if (key === '$text' && path.includes('$where')) {
+        assertSearchable(meta, value, served, [...path, key]);
+      }
       walk(meta, value, needs, served, [...path, key]);
       continue;
     }
-    // A JSON path (`kind.plan`) reads the member it starts at.
-    const [member] = key.split('.');
-    const relation = relationAt(meta, member);
-    const declared = relation ?? (isFieldKey(meta, member) ? meta.fields[member] : undefined);
-    if (!declared) {
-      continue;
-    }
     const at = [...path, key];
-    const missing = needs.find((need) => !takes(declared.wire, need));
+    // A JSON path (`kind.plan`) reads the field it starts at.
+    const member = findMember(meta, key);
+    if (!member) {
+      if (writing) {
+        continue;
+      }
+      throw new UqlUsageError(`'${meta.entity.name}' has no member '${key}'`, { path: at });
+    }
+    const relation = member.kind === 'relation' ? member.relation : undefined;
+    const { wire } = member.kind === 'relation' ? member.relation : member.field;
+    const missing = needs.find((need) => !takes(wire, need));
     if (missing) {
       throw new UqlSecurityError(`'${membersOf(at)}' cannot be ${PAST[missing]} through this API`, { path: at });
     }
@@ -150,17 +156,25 @@ function walk<E extends object>(
         );
       }
       const nested = writing ? SAVES : needs;
-      // An update of a to-many replaces its rows: those it stops listing are deleted.
-      const replaces = relation.cardinality === '1m' && needs.includes('update');
+      // An update of a relation whose rows hold the key replaces them: those it stops listing are deleted.
+      const replaces = !relation.through && !holdsForeignKey(relation) && needs.includes('update');
       assertOps(target, replaces ? [...nested, 'delete'] : nested, served, at);
       walk(target, value, nested, served, at);
     }
   }
 }
 
-/** Whether a `wire` lets a client do `need`: everything where it states none. */
-function takes<A extends EntityAccess>(wire: Wire<A> | undefined, need: A): boolean {
-  return wire === undefined || (wire !== false && wire.includes(need));
+/** Holds a `$text` naming no fields to the ones it searches by default, its index's, as if it named them. */
+function assertSearchable<E extends object>(
+  meta: EntityMeta<E>,
+  search: unknown,
+  served: ServedEntities,
+  path: UqlErrorPath,
+): void {
+  if (isRecord(search)) {
+    const fields = Object.fromEntries(textSearchFields(meta, search).map((key) => [key, true]));
+    walk(meta, fields, ['read'], served, path);
+  }
 }
 
 /**
@@ -171,7 +185,7 @@ export function hideUnreadable<E extends object, Q extends Readonly<Record<strin
   meta: EntityMeta<E>,
   query: Q,
 ): Q {
-  const hidden = fieldKeys(meta, (field) => !takes(field.wire, 'read'));
+  const hidden = unreadableFields(meta);
   const select = query['$select'];
   const leavesOut = select === undefined || (isPlainObject(select) && Object.values(select).every((value) => !value));
   const $select =
@@ -188,12 +202,14 @@ export function hideUnreadable<E extends object, Q extends Readonly<Record<strin
 function populateOf<E extends object>(meta: EntityMeta<E>, populate: Record<string, unknown>): object {
   let changed = false;
   const entries = Object.entries(populate).map(([key, nested]) => {
-    const relation = relationAt(meta, key);
-    if (!relation || !nested) {
+    const relation = findRelation(meta, key);
+    const query = nested === true || nested === 1 ? {} : nested;
+    // Any other value is no relation query, for the querier to refuse as it came.
+    if (!relation || !isPlainObject(query)) {
       return [key, nested];
     }
-    const read = hideUnreadable(getMeta(relation.entity()), isPlainObject(nested) ? nested : {});
-    const hid = isPlainObject(nested) ? read !== nested : Object.keys(read).length > 0;
+    const read = hideUnreadable(getMeta(relation.entity()), query);
+    const hid = read !== query;
     changed ||= hid;
     return [key, hid ? read : nested];
   });

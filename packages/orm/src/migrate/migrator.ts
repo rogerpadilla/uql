@@ -13,6 +13,7 @@ import type {
   Change,
   ColumnRenames,
   EntityMeta,
+  FieldMeta,
   Migration,
   MigrationDefinition,
   MigrationResult,
@@ -20,6 +21,7 @@ import type {
   MigratorOptions,
   Querier,
   QuerierPool,
+  RelationMeta,
   SchemaDiff,
   SchemaGenerator,
   SchemaIntrospector,
@@ -741,6 +743,6 @@ export function defineBuilderMigration<Q extends Querier = SqlQuerier>(
 
 /** The entities `meta` points at, through a relation or a foreign key field. */
 function referencedEntities(meta: EntityMeta<object>): AbstractType<object>[] {
-  const fields = definedEntries(meta.fields).flatMap(([, field]) => field.references?.() ?? []);
-  return [...fields, ...definedEntries(meta.relations).map(([, relation]) => relation.entity())];
+  const fields = definedEntries<string, FieldMeta>(meta.fields).flatMap(([, field]) => field.references?.() ?? []);
+  return [...fields, ...definedEntries<string, RelationMeta>(meta.relations).map(([, relation]) => relation.entity())];
 }

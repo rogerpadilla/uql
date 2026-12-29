@@ -207,14 +207,6 @@ export function lacksValueOnInsert(field: FieldOptions): boolean {
   return !isDatabaseWritten(field) && field.autoIncrement !== true && omittedValue(field) === undefined;
 }
 
-/**
- * Whether `key` is a field of `meta`, as opposed to a relation, a JSON path or an unknown key: an own key alone, so
- * a client's `constructor` is none.
- */
-export function isFieldKey<E>(meta: EntityMeta<E>, key: string): key is FieldKey<E> {
-  return Object.hasOwn(meta.fields, key) && meta.fields[key] !== undefined;
-}
-
 /** The fields `meta` declares whose options `pick` accepts, in declaration order, each as the entity's own key. */
 export function fieldKeys<E>(meta: EntityMeta<E>, pick: (field: FieldMeta) => unknown): FieldKey<E>[] {
   const fields: { readonly [K in FieldKey<E>]?: FieldMeta } = meta.fields;

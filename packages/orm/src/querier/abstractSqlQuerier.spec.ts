@@ -866,6 +866,20 @@ describe('AbstractSqlQuerier native policy binding', () => {
     await expect(withContext({ orgId: 1 }, () => querier.run(ping))).rejects.toThrow('lets past row-level security');
   });
 
+  it('should hold an empty context to the policies, a caller nothing is known of, and none at all to the owner', async () => {
+    const querier = new NativeSqlQuerier({ role: $context.role });
+    querier.roleCheck = async () => ({ rows: [{ bypasses: true }] });
+
+    await expect(withContext({}, () => querier.run(ping))).rejects.toThrow('lets past row-level security');
+    await expect(withContext({ role: undefined }, () => querier.run(ping))).rejects.toThrow(
+      'lets past row-level security',
+    );
+    await expect(withContext({}, () => Array.fromAsync(querier.findManyStream(HydratedParent, {})))).rejects.toThrow(
+      'lets past row-level security',
+    );
+    await expect(querier.run(ping)).resolves.toBeDefined();
+  });
+
   it('should bind nothing again for a statement under the context its transaction holds', async () => {
     const querier = new NativeSqlQuerier();
 

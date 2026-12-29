@@ -206,10 +206,12 @@ const BUDGETS: Record<string, number> = {
   // A value type resolves its codec as its field registers (`valueCodec.ts`), with the text each column kind takes.
   '.': 19_000,
   // It carries the root, a stored aggregate's metadata included, and the value-type codec each edge applies.
-  './postgres': 59_200,
+  // Its querier reads written rows back against their policies (`heldWrite.ts`, `policyGraph.util.ts`, `whereReads.ts`).
+  './postgres': 61_300,
   // The migrator fills a new materialized view after creating its table (`viewFills`), and generates the triggers
-  // keeping a stored aggregate (`generatedTriggers.ts`).
-  './migrate': 79_200,
+  // keeping a stored aggregate (`generatedTriggers.ts`), and the names `generate:from-db` settles (`sourceLiteral.ts`,
+  // `entityCodeGenerator.ts`).
+  './migrate': 81_100,
   // The client reads rows back by the entity's metadata (`http/wireRow.ts`), which any entity it is handed has loaded.
   // It resolves an entity's stored aggregates and value types as the root does.
   './browser': 16_400,

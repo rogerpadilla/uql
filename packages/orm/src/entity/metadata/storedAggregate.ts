@@ -1,8 +1,8 @@
-import { fieldsRead } from '../../dialect/operators.js';
+import { fieldsRead } from '../../dialect/whereReads.js';
 import type { EntityMeta, FieldOptions, QueryWhere, StoredAggregateMeta } from '../../type/index.js';
 import { AGGREGATE_OPS, isDatabaseWritten, storedAggregateOf } from '../../util/field.util.js';
 import { mergeFilters } from '../../util/filters.util.js';
-import { contextKeys } from '../../util/policy.util.js';
+import { readsContext } from '../../util/policy.util.js';
 import { parentJoins } from '../../util/relationQuery.util.js';
 import { UqlUsageError } from '../../util/uqlError.js';
 import { relationAggregateShape, type ViewSources } from './columnShape.js';
@@ -81,7 +81,7 @@ function keptWhere(
   refuse: (why: string) => never,
 ): { readonly where: QueryWhere<object>; readonly read: ReadonlySet<string> } {
   for (const [name, filter] of Object.entries(target.filters ?? {})) {
-    if (filter.default !== false && (typeof filter.where === 'function' || contextKeys(filter.where).size)) {
+    if (filter.default !== false && (typeof filter.where === 'function' || readsContext(filter.where))) {
       refuse(`'${target.entity.name}' filters its rows by '${name}', which reads the context`);
     }
   }

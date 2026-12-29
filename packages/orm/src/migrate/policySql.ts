@@ -1,5 +1,6 @@
 import type { AbstractSqlDialect } from '../dialect/index.js';
-import { readsRelations } from '../entity/metadata/lookup.js';
+import { joinsByAnd } from '../dialect/operators.js';
+import { readsRelations } from '../dialect/whereReads.js';
 import type { PolicySchema } from '../schema/types.js';
 import {
   type ContextWhere,
@@ -23,6 +24,7 @@ import {
   policiesOf,
   project,
 } from '../util/policy.util.js';
+import { assertPoliciesEnd } from '../util/policyGraph.util.js';
 import { sql } from '../util/sql.js';
 import { ownedName } from '../util/sql.util.js';
 import { written } from '../util/triggerWrite.js';
@@ -50,6 +52,7 @@ export function renderPolicies(
   if (!dialect.policies.database || !meta.policies?.length) {
     return [];
   }
+  assertPoliciesEnd(meta);
   const table = dialect.resolveTableAlias(meta);
   const target = dialect.escapedTableName(meta);
   const read = contextReader(dialect, meta, columnType);
@@ -63,10 +66,17 @@ export function renderPolicies(
           `${dialect.engineName} takes no subquery in a policy, so '${entityName(meta)}' policy '${label}' cannot read a relation there: leave policies unset on this pool, for uql to hold them`,
         );
       }
-      return (
-        [...whenSql(dialect, policy.when), dialect.compileDdl(bound, meta.entity)].filter(Boolean).join(' AND ') ||
-        'true'
-      );
+      const when = whenSql(dialect, policy.when);
+      const compile = (operand: boolean) => dialect.compileDdl(bound, meta.entity, { operand });
+      if (!when.length) {
+        return compile(false) || 'true';
+      }
+      // A `must` left out by its `when` asks nothing, where an `allow` lets nothing through.
+      if (policy.effect === 'must') {
+        const held = compile(true);
+        return held ? `(${when.join(' AND ')}) IS NOT TRUE OR ${held}` : 'true';
+      }
+      return [...when, compile(!joinsByAnd(bound))].filter(Boolean).join(' AND ');
     };
     const commands: [string, EntityAccess | undefined][] = POLICY_OPS.every((op) => policy.ops.includes(op))
       ? [['ALL', undefined]]
@@ -113,7 +123,8 @@ export function policyTriggers(
     if (!moves.length) {
       return [];
     }
-    const held = moves.map((bound) => sidedSql(dialect, meta, asWhere(meta, bound), names)).join(' AND ');
+    const beside = moves.length > 1;
+    const held = moves.map((bound) => sidedSql(dialect, meta, asWhere(meta, bound), names, beside)).join(' AND ');
     const condition = [dialect.rowSecurityApplies(meta), ...whenSql(dialect, policy.when), `(${held}) IS NOT TRUE`];
     const body = sql`IF ${sql.text(condition.join(' AND '))} THEN\n${refusal}\nEND IF;`;
     return [{ on: 'beforeUpdate', name: `${policyLabel(policy, position)}_update`, run: () => body }];

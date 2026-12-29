@@ -17,8 +17,6 @@ import {
   betweenBounds,
   inOperands,
   GROUP_OPS,
-  groupClauses,
-  isGroupOp,
   LIKE_OPS,
   mapCompared,
   likeRegex,
@@ -34,11 +32,12 @@ import {
   resolveGroupJoins,
   relationSortTerms,
   resolveQueryJoins,
-  resolveSortableJoin,
 } from '../dialect/queryJoins.js';
+import { sortAggregateName, sortSteps } from '../dialect/sortStep.js';
+import { whereTerm } from '../dialect/whereTerm.js';
 import { assertSoleId, fieldOf, getMeta, relationOf, soleIdOf } from '../entity/index.js';
 import { codecOf, fieldCodecOf, referenceKeys } from '../entity/metadata/definition.js';
-import { materializedView, queriedView } from '../entity/metadata/lookup.js';
+import { materializedView, queriedView, findField, findMember, findRelation } from '../entity/metadata/lookup.js';
 import type {
   RelationAggregateOp,
   RelationAggregatePage,
@@ -105,7 +104,7 @@ import {
   isPlainObject,
   isOperatorObject,
   isRecord,
-  isVectorSearch,
+  namedKeys,
   normalizeScalarFieldSelection,
   type ParsedGroupEntry,
   parentJoins,
@@ -113,6 +112,7 @@ import {
   parseRelationAtKey,
   parseRelationSize,
   parseSortDirection,
+  type SortDirection,
   rankedTextSearch,
   someKey,
   targetJoins,
@@ -473,10 +473,7 @@ export class MongoDialect extends AbstractDialect {
    * the document does not use.
    */
   override columnOf<E>(meta: EntityMeta<E>, key: string): string {
-    if (key === ID_KEY) {
-      return ID_KEY;
-    }
-    if (meta.fields[key]?.isId && !(meta.ids.length > 1 && queriedView(meta))) {
+    if (findField(meta, key)?.isId && !(meta.ids.length > 1 && queriedView(meta))) {
       // A document has one `_id`. A composite key is a different document shape - a sub-document,
       // whose field order decides equality - rather than a translation, so it is refused here, which
       // every read reaches, and in `getPersistables`, which every write reaches. A plain view's rows are stored
@@ -550,40 +547,43 @@ export class MongoDialect extends AbstractDialect {
     const meta = getMeta(entity);
     const filter: Record<string, unknown> = {};
     for (const [rawKey, rawVal] of Object.entries(where)) {
-      let key = rawKey;
-      let val: unknown = rawVal;
-      if (isGroupOp(key)) {
-        this.appendLogicalOperator(filter, entity, key, val as QueryWhereArray<E>, lookup);
-      } else if (key === '$text') {
-        this.assertTextSearchable(meta);
-        // MongoDB's text index declares which fields it covers, so `$fields` cannot narrow the search
-        // the way it does elsewhere - the same shape as `$distance` being index-defined here.
-        const { $value, $config } = val as QueryTextSearchOptions<E>;
-        filter['$text'] = { $search: $value, ...($config && { $language: textLanguage($config) }) };
-      } else if (meta.relations[key]) {
-        assertNoRaw(val, '$where');
-        if (!lookup) {
-          throw new UqlUsageError(`filtering by relation '${key}' is not supported here on MongoDB`);
+      const term = whereTerm(meta, rawKey, rawVal);
+      switch (term.kind) {
+        case 'group':
+          this.appendLogicalOperator(filter, entity, term.op, term.clauses, lookup);
+          continue;
+        case 'text': {
+          this.assertTextSearchable(meta);
+          assertWholeTextIndex(meta, term.search);
+          const { $value, $config } = term.search;
+          filter['$text'] = { $search: $value, ...($config && { $language: textLanguage($config) }) };
+          continue;
         }
-        andExpr(filter, this.relationExpression(meta, key, val, lookup));
-      } else {
-        this.assertKnownPathRoot(meta, key);
-        if (subqueryAggregateOf(meta.fields[key])) {
+        case 'subquery':
+          throw rawRefusal('$where');
+        case 'relation':
+          assertNoRaw(rawVal, '$where');
           if (!lookup) {
-            throw new UqlUsageError(`filtering by relation aggregate '${key}' is not supported here on MongoDB`);
+            throw new UqlUsageError(`filtering by relation '${rawKey}' is not supported here on MongoDB`);
           }
-          this.appendAggregateField(meta, key, lookup);
+          andExpr(filter, this.relationExpression(meta, rawKey, rawVal, lookup));
+          continue;
+      }
+      if (term.kind === 'field' && subqueryAggregateOf(term.field)) {
+        if (!lookup) {
+          throw new UqlUsageError(`filtering by relation aggregate '${rawKey}' is not supported here on MongoDB`);
         }
-        const { expressed, rest } = splitExpressed(this.compared(meta, key, val));
-        key = this.pathOf(meta, key);
-        if (expressed !== undefined) {
-          andExpr(filter, this.fieldExpression(`$${key}`, expressed, this.operandOf(meta, '$where')));
-        }
-        if (isOperatorObject(rest)) {
-          filter[key] = this.transformOperators(rest);
-        } else if (expressed === undefined) {
-          filter[key] = Array.isArray(rest) ? { $in: rest } : rest;
-        }
+        this.appendAggregateField(meta, rawKey, lookup);
+      }
+      const { expressed, rest } = splitExpressed(this.compared(meta, rawKey, rawVal));
+      const key = this.pathOf(meta, rawKey);
+      if (expressed !== undefined) {
+        andExpr(filter, this.fieldExpression(`$${key}`, expressed, this.operandOf(meta, '$where')));
+      }
+      if (isOperatorObject(rest)) {
+        filter[key] = this.transformOperators(rest);
+      } else if (expressed === undefined) {
+        filter[key] = Array.isArray(rest) ? { $in: rest } : rest;
       }
     }
     return filter as Filter<E>;
@@ -597,14 +597,14 @@ export class MongoDialect extends AbstractDialect {
     filter: Record<string, unknown>,
     entity: AbstractType<E>,
     key: QueryGroupOp,
-    val: QueryWhereArray<E>,
+    clauses: QueryWhereArray<E>,
     lookup?: Lookup,
   ): void {
     const { join, negate } = GROUP_OPS[key];
-    const parts = groupClauses(key, val)
-      .map((filterIt) => {
-        assertNoRaw(filterIt, '$where');
-        return this.renderFilter(entity, filterIt, lookup);
+    const parts = clauses
+      .map((clause) => {
+        assertNoRaw(clause, '$where');
+        return this.renderFilter(entity, clause, lookup);
       })
       .filter((part) => Object.keys(part).length > 0);
 
@@ -638,8 +638,8 @@ export class MongoDialect extends AbstractDialect {
     const tail = sizeVal === undefined ? [{ $limit: 1 }] : [{ $count: AGGREGATE_VALUE_ALIAS }];
     const where = (sizeVal === undefined ? val : {}) as QueryWhere<object>;
     lookup.temps.push(temp);
-    lookup.stages.push(this.relationLookup(meta, meta.relations[relKey]!, where, temp, tail));
-    return sizeVal === undefined ? { $gt: [{ $size: `$${temp}` }, 0] } : compareCount(this.tally(temp), sizeVal);
+    lookup.stages.push(this.relationLookup(meta, relationOf(meta, relKey), where, temp, tail));
+    return sizeVal === undefined ? this.tally(temp, '$exists') : compareCount(this.tally(temp), sizeVal);
   }
 
   /**
@@ -657,8 +657,8 @@ export class MongoDialect extends AbstractDialect {
   ): MongoAggregationPipelineEntry<Document> {
     const relEntity = relOpts.entity();
     const relMeta = getMeta(relEntity);
-    const targetScope = this.renderFilter(relEntity, this.scopedWhere(relMeta, where));
-    const targetMatch = hasKeys(targetScope) ? [{ $match: targetScope }] : [];
+    // A relation the target's own scope reads is looked up inside this one, as deep as it goes.
+    const targetMatch = this.matchStages(relEntity, where);
     if (!relOpts.through) {
       return this.lookupRows(relMeta, this.joinKeys(meta, relMeta, relOpts), [...targetMatch, ...tail], temp);
     }
@@ -693,26 +693,12 @@ export class MongoDialect extends AbstractDialect {
     assertSoleId(relMeta, 'MongoDB');
     const [parentJoin] = parentJoins(relOpts, meta.ids.length);
     const [{ column: targetColumn }] = targetJoins(relOpts, meta.ids.length);
-    const scope = this.renderFilter(through, this.scopedWhere(throughMeta, {}));
     return {
       meta: throughMeta,
       keys: { localField: ID_KEY, foreignField: this.columnOf(throughMeta, parentJoin.column) },
-      scope: hasKeys(scope) ? [{ $match: scope }] : [],
+      scope: this.matchStages(through),
       target: this.columnOf(throughMeta, targetColumn),
     };
-  }
-
-  /**
-   * A dotted key addresses an embedded path, whose root must still be a declared field - otherwise it
-   * is a typo (or an injected key) that would silently match nothing, the same guard the SQL dialects
-   * apply to JSON paths.
-   */
-  private assertKnownPathRoot<E>(meta: EntityMeta<E>, key: string): void {
-    const root = key.includes('.') ? key.slice(0, key.indexOf('.')) : key;
-    if (root === ID_KEY || meta.fields[root]) {
-      return;
-    }
-    throw new UqlUsageError(`path ${key} does not exist in ${entityName(meta)}`);
   }
 
   /** Transform UQL operators to MongoDB operators, refusing as `refusal` a key that is none. */
@@ -821,7 +807,7 @@ export class MongoDialect extends AbstractDialect {
     const projection = fields.reduce<Record<string, 0 | 1>>((acc, key) => {
       // A computed field that writes SQL has nothing in the document to project: refused when `$select`
       // names it, skipped otherwise. A relation aggregate is already on the document, like any column.
-      const field = meta.fields[key];
+      const field = findField(meta, key);
       if (field?.computed && !subqueryAggregateOf(field)) {
         if (select && key in select) {
           assertReadable(meta, key);
@@ -853,8 +839,8 @@ export class MongoDialect extends AbstractDialect {
 
   /**
    * The ordering, and the paths whose nulls it places. MongoDB sorts null and missing lowest and takes
-   * no placement, so one is emulated: {@link nullsSortStages} flags each path and the flag is ordered
-   * by ahead of the value itself. `ranked` is a field holding a vector distance, ordered by first.
+   * no placement, so one is emulated: `stages` flags each path, and the flag is ordered by ahead of
+   * the value itself. `ranked` is a field holding a vector distance, ordered by first.
    */
   private sortPlan<E extends Document>(
     entity: AbstractType<E>,
@@ -873,9 +859,59 @@ export class MongoDialect extends AbstractDialect {
     // pipeline actually produces cannot drift apart - `$sort` contributes its own to-one joins here
     // exactly as it does on the SQL dialects.
     const joins = resolveQueryJoins(meta, { $populate: populate, $sort: sort });
-    this.collectSort(meta, sort, joins, { path: '' }, nearest, columns, placed);
+    const steps = sortSteps(meta, sort, {
+      joins,
+      aliases: () => new Set([ranked, textSortOf(sort)?.project]),
+      // A `$lookup` is what puts the relation's fields on the document, and only `$populate` asks for one: ordering by
+      // a relation nothing looked up reads a field that is not there, which MongoDB ranks as all-equal.
+      unjoinable: (path) =>
+        `cannot $sort by relation '${path}' on MongoDB unless it is populated: only $populate adds its fields to the document`,
+    });
+    for (const step of steps) {
+      switch (step.kind) {
+        case 'text':
+          columns[step.project ?? TEXT_SCORE_ALIAS] = mongoDirection(step.direction);
+          break;
+        // The queried entity's first vector search is lifted out into `$vectorSearch` before this walk, so one found
+        // here is a second one.
+        case 'vector':
+          throw new UqlUsageError(
+            `cannot $sort by a second vector '${step.key}' on MongoDB: $vectorSearch ranks by one`,
+          );
+        case 'aggregate':
+          // The value rides on a field {@link sortAggregateStages} adds, which only the queried entity's own pipeline
+          // has: a nested one is built inside its parent's `$lookup`, with no parent document left to hang it off.
+          if (step.join) {
+            throw new UqlUsageError(`$sort by '${sortAggregateName(step)}' is only supported on the queried entity`);
+          }
+          if (step.spec.search) {
+            nearest[sortAggregateField(step.spec)] = 1;
+          } else {
+            columns[sortAggregateField(step.spec)] = mongoDirection(step.direction);
+          }
+          break;
+        case 'column': {
+          const { join, key } = step;
+          if (!step.member) {
+            // Ordered by already where it is the distance ranking first.
+            if (!(key in nearest)) {
+              columns[key] = mongoDirection(step.direction);
+            }
+            break;
+          }
+          const field = join ? `${joinedPath(join)}.${this.pathOf(join.meta, key)}` : this.pathOf(meta, key);
+          const { nulls } = step.direction;
+          if (nulls) {
+            placed.push(field);
+            // The flag holds 1 for a null, so ordering by it descending brings the null block to the front.
+            columns[nullsSortField(field)] = nulls === 'first' ? -1 : 1;
+          }
+          columns[field] = mongoDirection(step.direction);
+        }
+      }
+    }
     const flags = Object.fromEntries(
-      placed.map((path) => [nullsSortField(path), { $cond: [{ $eq: [{ $ifNull: [`$${path}`, null] }, null] }, 1, 0] }]),
+      placed.map((path) => [nullsSortField(path), { $cond: [isNullExpr(`$${path}`), 1, 0] }]),
     );
     return {
       // A vector distance is the primary ordering wherever it appears, as on the SQL dialects.
@@ -883,81 +919,6 @@ export class MongoDialect extends AbstractDialect {
       stages: placed.length ? [{ $addFields: flags }] : [],
       fields: placed.map(nullsSortField),
     };
-  }
-
-  /**
-   * Walks `$sort` against the metadata of the entity each level addresses, as the SQL dialects do. `at` is where the
-   * level is: the relations walked to it (`path`, ending in a dot), and the join its rows came from, if any.
-   */
-  private collectSort<E>(
-    meta: EntityMeta<E>,
-    sort: QuerySortMap<E> | undefined,
-    joins: QueryJoins,
-    at: { readonly path: string; readonly join?: QueryJoin },
-    nearest: Record<string, 1>,
-    out: Record<string, 1 | -1>,
-    placed: string[],
-  ): void {
-    for (const [key, value] of Object.entries(sort ?? {})) {
-      const relation = meta.relations[key];
-      if (key === '$text') {
-        if (at.path) {
-          throw new UqlUsageError(
-            `$sort by $text is only supported on the queried entity, not on relation '${at.path.slice(0, -1)}'`,
-          );
-        }
-        const { order, project } = textSortOf(sort)!;
-        out[project ?? TEXT_SCORE_ALIAS] = sortDirection(order);
-        continue;
-      }
-      if (!relation) {
-        // The queried entity's first vector search is lifted out into `$vectorSearch` before this walk,
-        // so one found here is a second one. It is refused as such, not as an unknown direction.
-        if (isVectorSearch(value)) {
-          throw new UqlUsageError(`cannot $sort by a second vector '${key}' on MongoDB: $vectorSearch ranks by one`);
-        }
-        const field = (at.join ? `${joinedPath(at.join)}.` : '') + this.pathOf(meta, key);
-        const { desc, nulls } = parseSortDirection(value);
-        if (nulls) {
-          placed.push(field);
-          // The flag holds 1 for a null, so ordering by it descending brings the null block to the front.
-          out[nullsSortField(field)] = nulls === 'first' ? -1 : 1;
-        }
-        out[field] = desc ? -1 : 1;
-        continue;
-      }
-      // A `$lookup` is what puts the relation's fields on the document, and only `$populate` asks for
-      // one: ordering by a relation nothing looked up reads a field that is not there, which MongoDB
-      // ranks as all-equal rather than rejecting. The SQL dialects can add the join themselves.
-      const relPath = `${at.path}${key}`;
-      const { aggregates, rest } = relationSortTerms(key, relPath, value);
-      for (const { spec, direction } of aggregates) {
-        // The value rides on a field {@link sortAggregateStages} adds, which only the queried entity's
-        // own pipeline has: a nested one is built inside its parent's `$lookup`, where there is no
-        // parent document left to hang it off.
-        if (at.path) {
-          throw new UqlUsageError(
-            `$sort by '${relPath}.${spec.field ?? '$count'}' is only supported on the queried entity`,
-          );
-        }
-        if (spec.search) {
-          nearest[sortAggregateField(spec)] = 1;
-        } else {
-          out[sortAggregateField(spec)] = sortDirection(direction);
-        }
-      }
-      if (rest === undefined) {
-        continue;
-      }
-      const { join, sort: relationSort } = resolveSortableJoin(
-        relation,
-        relPath,
-        rest,
-        joins,
-        `cannot $sort by relation '${relPath}' on MongoDB unless it is populated: only $populate adds its fields to the document`,
-      );
-      this.collectSort(join.meta, relationSort, joins, { path: `${relPath}.`, join }, nearest, out, placed);
-    }
   }
 
   /**
@@ -971,7 +932,7 @@ export class MongoDialect extends AbstractDialect {
   ): Lookup & { readonly fields: string[] } {
     const meta = getMeta(entity);
     const specs = Object.entries(sort ?? {}).flatMap(([key, value]) =>
-      meta.relations[key] ? relationSortTerms(key, key, value).aggregates.map(({ spec }) => spec) : [],
+      findRelation(meta, key) ? relationSortTerms(key, key, value).aggregates.map(({ spec }) => spec) : [],
     );
     const fields = specs.map(sortAggregateField);
     const lookups = specs.map((spec, index) =>
@@ -984,7 +945,7 @@ export class MongoDialect extends AbstractDialect {
   private aggregateKeys<E extends Document>(entity: AbstractType<E>, q: Query<E>): string[] {
     const meta = getMeta(entity);
     const projected = normalizeScalarFieldSelection(meta, isSelectList(q.$select) ? undefined : q.$select);
-    return [...projected, ...Object.keys(q.$sort ?? {})].filter((key) => subqueryAggregateOf(meta.fields[key]));
+    return [...projected, ...Object.keys(q.$sort ?? {})].filter((key) => subqueryAggregateOf(findField(meta, key)));
   }
 
   /**
@@ -993,7 +954,7 @@ export class MongoDialect extends AbstractDialect {
    * clauses read it; a key computing none adds nothing.
    */
   private appendAggregateField<E>(meta: EntityMeta<E>, key: string, lookup: Lookup): void {
-    const spec = subqueryAggregateOf(meta.fields[key]);
+    const spec = subqueryAggregateOf(findField(meta, key));
     const temp = relTempField('field', key);
     if (!spec || lookup.temps.includes(temp)) {
       return;
@@ -1007,9 +968,6 @@ export class MongoDialect extends AbstractDialect {
    * One relation aggregate on the document under `field`: the correlated lookup that reads the related
    * rows - narrowed, ordered and capped as the spec says - ending in the tally or total it wants, and
    * the `$addFields` reading that back, `0` or `null` where the lookup matched nothing.
-   *
-   * Every aggregate MongoDB answers is built here: a `$count` a query asks for, an ordering by one, and
-   * a field a `computed` declares, which is the same spec the SQL dialects render as one subquery.
    */
   private aggregateStages<E>(meta: EntityMeta<E>, spec: RelationAggregateSpec, temp: string, field: string): Lookup {
     const relOpts = relationOf(meta, spec.relation as RelationKey<E>);
@@ -1125,7 +1083,7 @@ export class MongoDialect extends AbstractDialect {
       return false;
     }
     const meta = getMeta(entity);
-    return someKey(sort, (key) => !!meta.relations[key]);
+    return someKey(sort, (key) => !!findRelation(meta, key));
   }
 
   /**
@@ -1135,7 +1093,7 @@ export class MongoDialect extends AbstractDialect {
   private aliasSort(sort: Record<string, unknown>): Sort {
     const normalized: Record<string, 1 | -1> = {};
     for (const [alias, dir] of Object.entries(sort)) {
-      normalized[alias] = sortDirection(dir);
+      normalized[alias] = mongoDirection(parseSortDirection(dir));
     }
     return normalized;
   }
@@ -1145,12 +1103,12 @@ export class MongoDialect extends AbstractDialect {
    * embedded path (`kind.city` -> `<kind's column>.city`).
    */
   private pathOf<E>(meta: EntityMeta<E>, key: string): string {
-    const dot = key.indexOf('.');
-    if (dot < 0) {
-      assertReadable(meta, key);
-      return this.columnOf(meta, key);
+    const member = findMember(meta, key);
+    if (member?.kind === 'path') {
+      return `${this.columnOf(meta, member.key)}.${jsonPathKeys(member.path).join('.')}`;
     }
-    return `${this.columnOf(meta, key.slice(0, dot))}.${jsonPathKeys(key.slice(dot + 1)).join('.')}`;
+    assertReadable(meta, key);
+    return this.columnOf(meta, key);
   }
 
   /**
@@ -1168,7 +1126,7 @@ export class MongoDialect extends AbstractDialect {
     }
     const sort = this.sortPlan(entity, q);
     const aggregates = this.aggregateKeys(entity, q);
-    return this.readsThroughPipeline(entity, q, sort, aggregates)
+    return this.readsThroughPipeline(entity, q, sort, aggregates, opts)
       ? { pipeline: this.scanPipeline(entity, q, opts, sort, aggregates, []) }
       : { sort: sort.sort };
   }
@@ -1182,12 +1140,13 @@ export class MongoDialect extends AbstractDialect {
     q: Query<E>,
     sort: MongoSortPlan,
     aggregates: readonly string[],
+    opts: StatementOptions | undefined,
   ): boolean {
     return (
       !!q.$distinct ||
       hasKeys(q.$count) ||
-      populatesRelations(getMeta(entity), q.$populate) ||
-      this.constrainsRelations(entity, q.$where) ||
+      populatesRelations(q.$populate) ||
+      this.constrainsRelations(entity, q.$where, opts) ||
       this.sortsRelations(entity, q.$sort) ||
       aggregates.length > 0 ||
       // A placement is a field the pipeline adds and orders by; a `find` cursor can add none.
@@ -1444,7 +1403,6 @@ export class MongoDialect extends AbstractDialect {
       // filters and policies apply even to a bare `$populate: { rel: true }`,
       // and the caller's bypass never reaches them, exactly like the SQL dialects' JOIN ON-clause filters.
       assertNoRelationText(join.path, join.query);
-      const relationFilter = this.where(join.entity, join.query.$where ?? {});
       // The relation's own projection runs inside the lookup, where its keys resolve against the
       // related entity. Left out, `$populate: { rel: { $select } }` returned all of `rel`'s columns.
       const relationProjection = this.pipelineProjection(join.entity, join.query);
@@ -1455,7 +1413,7 @@ export class MongoDialect extends AbstractDialect {
       }
 
       const lookupPipeline = [
-        ...(hasKeys(relationFilter) ? [{ $match: relationFilter }] : []),
+        ...this.matchStages(join.entity, join.query.$where),
         ...this.lookupStages(join.meta, joins, join),
         ...this.relationReadStages(join.entity, join.query),
         ...(relationProjection ? [{ $project: relationProjection }] : []),
@@ -1571,8 +1529,8 @@ export class MongoDialect extends AbstractDialect {
         const wireId = holdsWireId(column, key, references);
         // A 64-bit integer the pool reads as a `bigint` stays one for a `BigInt` field, and elsewhere is the number
         // it is where exact and its exact text past 2^53, as every SQL driver decodes one.
-        const exact = meta.fields[key]?.type === BigInt;
-        const codec = fieldCodecOf(meta, meta.fields[key]);
+        const exact = findField(meta, key)?.type === BigInt;
+        const codec = fieldCodecOf(meta, findField(meta, key));
         const decode = (value: unknown) => {
           const read = wireId ? this.fromWireId(value) : value;
           const decoded = exact ? read : decodeBigIntsIn(read);
@@ -1741,7 +1699,7 @@ export class MongoDialect extends AbstractDialect {
     const omitted = new Set(inserting ? fieldKeys(meta, (field) => omittedValue(field) !== undefined) : []);
     // A value-typed field stores the column's own JS value, as every SQL engine does.
     const persist = (key: FieldKey<E>, value: unknown) => {
-      const codec = codecOf(meta.fields[key]);
+      const codec = codecOf(findField(meta, key));
       return codec ? codec.to(value) : value;
     };
     const refKeys = referenceKeys(meta);
@@ -1761,7 +1719,7 @@ export class MongoDialect extends AbstractDialect {
         if (key === idKey) continue;
         const value = persist(key, valueOf(key));
         assertNoRaw(value, 'a write');
-        doc[this.resolveColumnName(key, fieldOf(meta, key))] = refKeys.has(key) ? this.toWireId(value) : value;
+        doc[this.columnOf(meta, key)] = refKeys.has(key) ? this.toWireId(value) : value;
       }
       // Keyed by column, which the driver's types read as `E`'s keys: they name the same fields.
       return doc as Partial<E>;
@@ -1819,11 +1777,9 @@ export class MongoDialect extends AbstractDialect {
   }
 
   /**
-   * Resolve parsed group entries into the `_id` keys and accumulators of a `$group` stage, and the
-   * `columns` its `$project` reads each result from: a group key out of `_id`, a DISTINCT set by its
-   * size, and a `$sum` as null where it read no value, as SQL answers it. `lookups` puts on each matched
-   * row what the group reads through one: a relation aggregate, and an aggregate's relation condition,
-   * past the `matched` temporaries, whose relation aggregates are on the row already.
+   * Resolves parsed group entries into the `_id` keys and accumulators of a `$group` stage, and the `columns` its
+   * `$project` reads each result from. `lookups` puts on each matched row the relation aggregates and conditions the
+   * group reads, but for those the `matched` temporaries put there already.
    */
   private buildGroupSpec<E>(
     meta: EntityMeta<E>,
@@ -1892,7 +1848,7 @@ export class MongoDialect extends AbstractDialect {
       this.appendAggregateField(meta, key, lookup);
       return this.columnOf(meta, key);
     }
-    if (subqueryAggregateOf(join.meta.fields[key])) {
+    if (subqueryAggregateOf(findField(join.meta, key))) {
       throw new UqlUsageError(
         `cannot $group by '${path.join('.')}' on MongoDB: a joined row's relation aggregate is not read`,
       );
@@ -1907,23 +1863,23 @@ export class MongoDialect extends AbstractDialect {
    */
   private whereExpression<E>(meta: EntityMeta<E>, where: QueryWhere<E>, lookup: Lookup): unknown {
     const terms = getKeys(where).map((key): unknown => {
-      if (isGroupOp(key)) {
-        const { join, negate } = GROUP_OPS[key];
-        const clauses = groupClauses(key, where[key]).map((clause) => {
+      const val: unknown = where[key];
+      const term = whereTerm(meta, key, val);
+      if (term.kind === 'group') {
+        const { join, negate } = GROUP_OPS[term.op];
+        const clauses = term.clauses.map((clause) => {
           assertNoRaw(clause, 'an aggregate $where');
           return this.whereExpression(meta, clause, lookup);
         });
         return negate ? { $not: [{ [join]: clauses }] } : { [join]: clauses };
       }
-      const val: unknown = where[key];
-      if (meta.relations[key]) {
+      if (term.kind === 'text' || term.kind === 'subquery') {
+        throw new UqlUsageError(`aggregate $where operator '${key}' is not supported on MongoDB`);
+      }
+      if (term.kind === 'relation') {
         assertNoRaw(val, 'an aggregate $where');
         return this.relationExpression(meta, key, val, lookup);
       }
-      if (key.startsWith('$')) {
-        throw new UqlUsageError(`aggregate $where operator '${key}' is not supported on MongoDB`);
-      }
-      this.assertKnownPathRoot(meta, key);
       this.appendAggregateField(meta, key, lookup);
       const read = this.operandOf(meta, 'an aggregate $where');
       return this.fieldExpression(`$${this.pathOf(meta, key)}`, this.compared(meta, key, val), read);
@@ -2015,7 +1971,7 @@ export class MongoDialect extends AbstractDialect {
 
   /** `key`'s condition with each value it is compared with as the field stores it: a value type's, a key's wire form. */
   private compared<E>(meta: EntityMeta<E>, key: string, condition: unknown): unknown {
-    const stored = mapCompared(condition, fieldCodecOf(meta, meta.fields[key])?.to);
+    const stored = mapCompared(condition, fieldCodecOf(meta, findField(meta, key))?.to);
     return mapCompared(stored, this.holdsKeys(meta, key) ? (value) => this.toWireId(value) : undefined);
   }
 
@@ -2108,11 +2064,7 @@ export class MongoDialect extends AbstractDialect {
     candidates?: number,
   ): MongoAggregationPipelineEntry<Document> {
     const meta = getMeta(entity);
-    const field = meta.fields[key];
-    if (!field) {
-      throw new UqlUsageError(`Field '${key}' not found in entity '${meta.name}'`);
-    }
-    const colName = this.resolveColumnName(key, field);
+    const colName = this.columnOf(meta, key);
     const index = findVectorIndex(meta, key);
     const ranked = indexedDistance(meta, key, index);
     if (search.$distance !== undefined && search.$distance !== ranked) {
@@ -2137,12 +2089,10 @@ export class MongoDialect extends AbstractDialect {
       limit,
     };
 
-    // Pre-filter: merge $where into $vectorSearch.filter
-    if (where) {
-      const filter = this.where(entity, where, opts);
-      if (hasKeys(filter)) {
-        stage['filter'] = filter;
-      }
+    // The scope is merged into the search's own filter, `$where` or none: its policies hold either way.
+    const filter = this.where(entity, where, opts);
+    if (hasKeys(filter)) {
+      stage['filter'] = filter;
     }
 
     return { $vectorSearch: stage };
@@ -2191,8 +2141,8 @@ type ExtractedVectorSort<E> = {
 };
 
 /** A sort direction in MongoDB's form: `-1` for descending, else `1`. MongoDB accepts no other values. */
-function sortDirection(value: unknown): 1 | -1 {
-  return parseSortDirection(value).desc ? -1 : 1;
+function mongoDirection(direction: SortDirection | undefined): 1 | -1 {
+  return direction?.desc ? -1 : 1;
 }
 
 /**
@@ -2201,10 +2151,25 @@ function sortDirection(value: unknown): 1 | -1 {
  * computing a relation aggregate is read: `appendAggregateField` builds it.
  */
 function assertReadable<E>(meta: EntityMeta<E>, key: string): void {
-  const field = meta.fields[key];
+  const field = findField(meta, key);
   if (field?.computed && !subqueryAggregateOf(field)) {
     throw new UqlUsageError(
       `cannot read '${meta.entity.name}.${key}' on MongoDB: a 'computed' field writing SQL is not something a document engine evaluates`,
+    );
+  }
+}
+
+/**
+ * Refuses a `$text` naming fewer fields than its index covers: MongoDB searches every one, so it would answer by a field
+ * the query, or an API's `wire`, leaves out.
+ */
+function assertWholeTextIndex<E>(meta: EntityMeta<E>, search: QueryTextSearchOptions<E>): void {
+  const named = namedKeys(search.$fields);
+  const index = named.length ? meta.indexes?.find(({ type }) => type === 'fulltext') : undefined;
+  const missing = index?.entries.flatMap(({ column }) => (column && !named.includes(column) ? [column] : [])) ?? [];
+  if (missing.length) {
+    throw new UqlUsageError(
+      `$text on '${meta.entity.name}' searches every field its index covers on MongoDB, so $fields has to name '${missing.join("', '")}' too`,
     );
   }
 }

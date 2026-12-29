@@ -1,68 +1,34 @@
 import { getContext } from '../context/context.js';
 import type { KeyedRow } from '../entity/metadata/definition.js';
-import type { IndexType } from '../schema/types.js';
+import { fieldOf, findField, findRelation } from '../entity/metadata/lookup.js';
 import {
-  type AggregateCall,
   type CascadeType,
   type EntityAccess,
   type EntityData,
-  type EntityIndexMeta,
   type EntityMeta,
   type EntityWrite,
   type FieldKey,
   type FieldOptions,
   type FieldUpdateOp,
-  type JsonArrayUpdateOp,
-  type JsonScalar,
-  type JsonUpdateOp,
   type OnFieldCallback,
-  type QueryAggMap,
   type QueryUpsert,
-  type QueryGroupMap,
   type QueryOptions,
   QuerySql,
   type QuerySearch,
   type QuerySelect,
   type QuerySelectValue,
-  type QuerySortDirection,
   type QuerySizeComparisonOps,
-  type QuerySortMap,
-  type QueryTextSearchOptions,
-  type QueryVectorQuery,
-  type QueryVectorSearch,
   type QueryWhere,
   type RelationKey,
   type StatementOptions,
-  type UqlContext,
-  resolveAggregateOp,
   type UpdatePayload,
-  type VectorDistance,
 } from '../type/index.js';
-import { DEFAULT_VECTOR_DISTANCE, VECTOR_INDEX_TYPES } from '../type/vector.js';
-import {
-  type CallbackKey,
-  defaultReadKeys,
-  fieldKeys,
-  isDatabaseWritten,
-  isWrittenOn,
-  jsonKey,
-  jsonPathKeys,
-} from './field.util.js';
+import { type CallbackKey, defaultReadKeys, fieldKeys, isDatabaseWritten, isWrittenOn } from './field.util.js';
 import { mergeFilters, withDeleted } from './filters.util.js';
-import {
-  entityName,
-  getKeys,
-  omitKeys,
-  hasKeys,
-  isJsonScalar,
-  isOperatorObject,
-  isPlainObject,
-  isRecord,
-  someKey,
-} from './object.util.js';
+import { getKeys, omitKeys, isOperatorObject, isPlainObject, isRecord, someKey } from './object.util.js';
 import { asWhere, conjuncts, policyWhere } from './policy.util.js';
-import { assertNoUndefined, whereAnd } from './query.util.js';
-import { UqlSecurityError, UqlUsageError } from './uqlError.js';
+import { whereAnd } from './query.util.js';
+import { UqlUsageError } from './uqlError.js';
 
 /** The keys of `payload` a write persists as columns. */
 export function filterFieldKeys<E>(
@@ -71,14 +37,14 @@ export function filterFieldKeys<E>(
   callbackKey: CallbackKey,
 ): FieldKey<E>[] {
   return getKeys(payload).filter((key) => {
-    const fieldOpts = meta.fields[key];
+    const fieldOpts = findField(meta, key);
     return fieldOpts && isWrittenOn(fieldOpts, callbackKey);
   });
 }
 
 /** Whether `key` is a field the caller writes, and `record` provides a defined value for. */
 function isInsertableField<E>(meta: EntityMeta<E>, record: KeyedRow<E>, key: FieldKey<E>): boolean {
-  const field = meta.fields[key];
+  const field = findField(meta, key);
   return !!field && !isDatabaseWritten(field) && record[key] !== undefined;
 }
 
@@ -150,7 +116,7 @@ type Deletion<O> = {
  */
 export function deletionOf<E, O extends QueryOptions>(meta: EntityMeta<E>, opts: O): Deletion<O> {
   const key = opts.hardDelete ? undefined : meta.softDelete;
-  const field = key === undefined ? undefined : meta.fields[key];
+  const field = key === undefined ? undefined : findField(meta, key);
   if (key === undefined || !field) {
     return { opts: withDeleted(opts) };
   }
@@ -199,7 +165,7 @@ export function fillOnFields<E, R extends EntityData<E> | UpdatePayload<E>>(
   }
   for (const it of payloads) {
     for (const key of keys) {
-      const fill = meta.fields[key]![callbackKey]!;
+      const fill = fieldOf(meta, key)[callbackKey]!;
       if (it[key] === undefined && (scope === 'statement' || typeof fill !== 'function')) {
         it[key] = getFieldCallbackValue(fill) as R[typeof key];
       }
@@ -216,7 +182,7 @@ function filledKeys<E>(meta: EntityMeta<E>, callbackKey: CallbackKey): FieldKey<
 /** The relations a write cascades `action` to, in declaration order. */
 export function cascadingRelations<E>(meta: EntityMeta<E>, action: CascadeType): RelationKey<E>[] {
   return getKeys(meta.relations).filter((key): key is RelationKey<E> =>
-    isCascadable(action, meta.relations[key]?.cascade),
+    isCascadable(action, findRelation(meta, key)?.cascade),
   );
 }
 
@@ -244,15 +210,13 @@ export function isSelectList<E>(select: QuerySelectValue<E> | undefined): select
 
 /**
  * The fields a `$select` map reads: its positive entries alone where it has one, else every field it leaves in,
- * a falsy entry leaving its field out.
+ * a falsy entry leaving its field out. A key that is no field is refused, as is a map leaving none.
  */
 export function normalizeScalarFieldSelection<E>(meta: EntityMeta<E>, select?: QuerySelect<E>): readonly FieldKey<E>[] {
   const positive: FieldKey<E>[] = [];
   let excluded: Set<FieldKey<E>> | undefined;
   for (const key of getKeys(select)) {
-    if (!(key in meta.fields)) {
-      continue;
-    }
+    fieldOf(meta, key);
     if (select?.[key]) {
       positive.push(key);
     } else {
@@ -263,298 +227,16 @@ export function normalizeScalarFieldSelection<E>(meta: EntityMeta<E>, select?: Q
   if (positive.length) {
     return positive;
   }
-  const allFields = defaultReadKeys(meta);
-  if (!excluded) {
-    return allFields;
+  const left = defaultReadKeys(meta).filter((key) => !excluded?.has(key));
+  if (!left.length) {
+    throw emptySelect(meta);
   }
-  return allFields.filter((key) => !excluded.has(key));
+  return left;
 }
 
-/** Type guard: checks whether a sort value is a vector similarity search. */
-export function isVectorSearch(value: unknown): value is QueryVectorSearch {
-  return value !== null && typeof value === 'object' && '$vector' in (value as Record<string, unknown>);
-}
-
-/**
- * The vector search a `$sort` carries, if it ranks by one. First entry wins when two fields are
- * ranked at once - one scan for every dialect, so the SQL side and MongoDB cannot disagree about
- * which, as they did when one took the first and the other the last.
- */
-export function findVectorSort<E>(
-  sort: QuerySortMap<E> | undefined,
-): { key: string; search: QueryVectorSearch } | undefined {
-  for (const key of getKeys(sort)) {
-    const search = sort?.[key];
-    // The guard narrows here, where a `.find()` over entries would hand back an untyped tuple.
-    if (isVectorSearch(search)) {
-      return { key, search };
-    }
-  }
-  return undefined;
-}
-
-/** `$candidates`, checked: it can be spelled into a statement, and `/http` input is untyped. */
-export function vectorCandidates(q: { readonly $candidates?: number }): number | undefined {
-  const candidates = q.$candidates;
-  if (candidates !== undefined && (!Number.isInteger(candidates) || candidates < 1)) {
-    throw new UqlUsageError(`$candidates must be a positive integer, got ${JSON.stringify(candidates)}`);
-  }
-  return candidates;
-}
-
-/**
- * Every index type that means "vector" to some engine: pgvector's two, the generic one MariaDB and
- * CockroachDB share, and Atlas's. Wider than {@link VECTOR_INDEX_TYPES}, which is the set whose DDL
- * depends on a distance metric - Atlas takes its metric from the index definition instead.
- */
-const VECTOR_INDEX_MATCH: ReadonlySet<IndexType> = new Set<IndexType>([...VECTOR_INDEX_TYPES, 'vectorSearch']);
-
-/**
- * The vector index declared on `key`, if any. Answers both "is there an ANN index to tune here" and
- * "which kind", which decide the name Atlas is queried by and the setting Postgres is tuned with.
- */
-export function findVectorIndex<E>(meta: EntityMeta<E>, key: string): EntityIndexMeta<E> | undefined {
-  return meta.indexes?.find(
-    (index) => index.type !== undefined && VECTOR_INDEX_MATCH.has(index.type) && indexCoversColumn(index, key),
-  );
-}
-
-/** The metric `key`'s vector index ranks by: its own, else its field's, else cosine. */
-export function indexedDistance<E>(
-  meta: EntityMeta<E>,
-  key: string,
-  index: EntityIndexMeta<E> | undefined,
-): VectorDistance {
-  return index?.distance ?? meta.fields[key]?.distance ?? DEFAULT_VECTOR_DISTANCE;
-}
-
-/**
- * The metric a distance to `key` measures by: the search's own, else what its index ranks by. The one
- * fallback every engine resolves, so none can rank by another.
- */
-export function vectorDistanceOf<E>(meta: EntityMeta<E>, key: string, search: QueryVectorQuery): VectorDistance {
-  return search.$distance ?? indexedDistance(meta, key, findVectorIndex(meta, key));
-}
-
-/**
- * Whether a `$where` filters by vector distance anywhere in its tree, `$and`/`$or`/`$not` included.
- * What tells Postgres that an HNSW scan needs to iterate rather than return one candidate list.
- */
-export function hasVectorNear(where: unknown): boolean {
-  if (where === null || typeof where !== 'object') {
-    return false;
-  }
-  if (Array.isArray(where)) {
-    return where.some(hasVectorNear);
-  }
-  return Object.entries(where).some(([key, value]) => key === '$near' || hasVectorNear(value));
-}
-
-function indexCoversColumn<E>(index: EntityIndexMeta<E>, key: string): boolean {
-  return index.entries.some((entry) => entry.column === key);
-}
-
-/** `satisfies` ties this to {@link JsonUpdateOp}, so renaming an operator breaks it at compile time. */
-const JSON_UPDATE_OPS: readonly string[] = [
-  '$pull',
-  '$set',
-  '$push',
-  '$addToSet',
-  '$unset',
-] as const satisfies readonly (keyof JsonUpdateOp)[];
-
-/** Type guard: checks whether an update payload value is a JSON operator object. */
-export function isJsonUpdateOp(value: unknown): value is JsonUpdateOp | JsonArrayUpdateOp {
-  return isRecord(value) && someKey(value, (key) => JSON_UPDATE_OPS.includes(key));
-}
-
-/** An item one array's writes append, `unique` where it goes in only if the stored array lacks it. */
-type JsonAppend = { readonly item: unknown; readonly unique: boolean };
-
-/** One array's writes, in order: each pull removes every element equal to it, then each append adds one. */
-export type JsonArrayWrites = { readonly pulls: readonly unknown[]; readonly appends: readonly JsonAppend[] };
-
-/** A JSON update with each path written once: the value set at each, each array key's writes, and the paths removed. */
-export type JsonWrites = {
-  readonly set: Readonly<Record<string, unknown>>;
-  readonly arrays: Readonly<Record<string, JsonArrayWrites>>;
-  readonly unset: readonly string[];
-};
-
-/** Whether the writes put a key into the document, so a NULL column must first become an object. */
-export function writesKeys({ set, arrays }: JsonWrites): boolean {
-  return hasKeys(set) || Object.values(arrays).some((write) => write.appends.length > 0);
-}
-
-/** One array's writes while a JSON update folds. */
-type ArrayFold = { pulls: unknown[]; appends: JsonAppend[] };
-
-/** A JSON update as its writes: those of an array column, or those of an object's keys. */
-export type JsonUpdate = { readonly array: JsonArrayWrites } | { readonly object: JsonWrites };
-
-/** A JSON update folded as an array column's, where its operands are lists of elements, else as an object's. */
-export function foldJson(value: JsonUpdateOp | JsonArrayUpdateOp): JsonUpdate {
-  return isJsonArrayUpdate(value) ? { array: foldJsonArrayUpdate(value) } : { object: foldJsonUpdate(value) };
-}
-
-/** Whether a JSON update writes the column as an array, its operands lists of elements rather than maps of keys. */
-function isJsonArrayUpdate(value: JsonUpdateOp | JsonArrayUpdateOp): value is JsonArrayUpdateOp {
-  return [value.$pull, value.$push, value.$addToSet].some(Array.isArray);
-}
-
-/**
- * A JSON array column's update as its writes: each `$pull`, then each `$push`, then each `$addToSet` once. Its
- * operands are lists, so one that is a map of keys means the update was written for an object.
- */
-function foldJsonArrayUpdate(value: JsonArrayUpdateOp): JsonArrayWrites {
-  const { $pull = [], $push = [], $addToSet = [], ...others } = value;
-  if (hasKeys(others) || ![$pull, $push, $addToSet].every(Array.isArray)) {
-    throw new UqlUsageError('a JSON array takes $pull, $push and $addToSet, each a list of elements');
-  }
-  const write: ArrayFold = { pulls: [...$pull], appends: [] };
-  for (const item of $push) {
-    append(write, item, false);
-  }
-  for (const item of $addToSet) {
-    append(write, assertSetElement('$addToSet', item), true);
-  }
-  return write;
-}
-
-/**
- * A JSON update as one write per path, its operators applied in order: `$pull`, `$set` in key order, `$push`,
- * `$addToSet`, `$unset`. Where one reaches a value another wrote, the result is worked out here, so every engine
- * writes each path once and reads only what is stored. A `$set` of `undefined` writes nothing.
- */
-function foldJsonUpdate(value: JsonUpdateOp): JsonWrites {
-  const set = new Map<string, unknown>();
-  const arrays = new Map<string, ArrayFold>();
-  const unset = new Set<string>();
-  for (const [key, item] of Object.entries(value.$pull ?? {})) {
-    arrays.set(jsonKey(key), { pulls: [item], appends: [] });
-  }
-  for (const [path, item] of Object.entries(value.$set ?? {})) {
-    if (item !== undefined) {
-      const keys = jsonPathKeys(path);
-      arrays.delete(keys[0]);
-      dropWithin(set, path);
-      const owner = ownerOf(set, keys);
-      if (owner) {
-        set.set(owner.path, withPath(owner.path, set.get(owner.path), owner.rest, item));
-      } else {
-        set.set(path, item);
-      }
-    }
-  }
-  for (const [key, item] of Object.entries(value.$push ?? {})) {
-    appendTo(set, arrays, jsonKey(key), item, false);
-  }
-  for (const [key, item] of Object.entries(value.$addToSet ?? {})) {
-    appendTo(set, arrays, jsonKey(key), assertSetElement(`$addToSet on '${key}'`, item), true);
-  }
-  for (const path of value.$unset ?? []) {
-    const keys = jsonPathKeys(path);
-    dropWithin(set, path);
-    arrays.delete(path);
-    const owner = ownerOf(set, keys);
-    if (owner) {
-      set.set(owner.path, withoutPath(owner.path, set.get(owner.path), owner.rest));
-    } else {
-      unset.add(path);
-    }
-  }
-  return { set: Object.fromEntries(set), arrays: Object.fromEntries(arrays), unset: [...unset] };
-}
-
-/** `item` appended at `key`: onto the array a `$set` wrote there, or else among the key's array writes. */
-function appendTo(
-  set: Map<string, unknown>,
-  arrays: Map<string, ArrayFold>,
-  key: string,
-  item: unknown,
-  unique: boolean,
-): void {
-  if (set.has(key)) {
-    const written = set.get(key);
-    assertNotSql(key, written);
-    if (written === null) {
-      set.set(key, [item]);
-    } else if (Array.isArray(written) && !(unique && written.includes(item))) {
-      set.set(key, [...written, item]);
-    }
-    return;
-  }
-  if ([...set.keys()].some((path) => path.startsWith(`${key}.`))) {
-    return;
-  }
-  const write = arrays.get(key) ?? { pulls: [], appends: [] };
-  arrays.set(key, write);
-  append(write, item, unique);
-}
-
-/** `item` appended to `write`: a `unique` one only once, and unguarded where a pull removed it. */
-function append(write: ArrayFold, item: unknown, unique: boolean): void {
-  if (!(unique && write.appends.some((appended) => appended.item === item))) {
-    write.appends.push({ item, unique: unique && !write.pulls.includes(item) });
-  }
-}
-
-/** `item`, refused unless a scalar: the one element every engine compares alike, which `$addToSet` needs. */
-function assertSetElement(operator: string, item: unknown): JsonScalar {
-  if (!isJsonScalar(item)) {
-    throw new UqlUsageError(`${operator} takes a string, a finite number or a boolean`);
-  }
-  return item;
-}
-
-/** Removes `path` and every path inside it from `set`. */
-function dropWithin(set: Map<string, unknown>, path: string): void {
-  for (const written of set.keys()) {
-    if (written === path || written.startsWith(`${path}.`)) {
-      set.delete(written);
-    }
-  }
-}
-
-/** The path in `set` holding the value `keys` lead into, and the keys left below it. */
-function ownerOf(set: Map<string, unknown>, keys: readonly string[]): { path: string; rest: string[] } | undefined {
-  for (let depth = 1; depth < keys.length; depth++) {
-    const path = keys.slice(0, depth).join('.');
-    if (set.has(path)) {
-      return { path, rest: keys.slice(depth) };
-    }
-  }
-  return undefined;
-}
-
-/** `value` with `item` at `keys`, a value that is no object becoming one, as a dotted `$set` makes it. */
-function withPath(
-  path: string,
-  value: unknown,
-  [key, ...rest]: readonly string[],
-  item: unknown,
-): Record<string, unknown> {
-  assertNotSql(path, value);
-  const object = isRecord(value) ? value : {};
-  const inner = Object.hasOwn(object, key) ? object[key] : undefined;
-  return { ...object, [key]: rest.length > 0 ? withPath(path, inner, rest, item) : item };
-}
-
-/** `value` without `keys`, as it is where they lead nowhere. */
-function withoutPath(path: string, value: unknown, [key, ...rest]: readonly string[]): unknown {
-  assertNotSql(path, value);
-  if (!isRecord(value) || !Object.hasOwn(value, key)) {
-    return value;
-  }
-  const { [key]: inner, ...others } = value;
-  return rest.length > 0 ? { ...others, [key]: withoutPath(path, inner, rest) } : others;
-}
-
-/** Refuses an operator inside a value `sql` sets, whose result the statement cannot know. */
-function assertNotSql(path: string, value: unknown): void {
-  if (value instanceof QuerySql) {
-    throw new UqlUsageError(`'${path}' is set by sql, so no other operator can write inside it`);
-  }
+/** A read naming no field is refused: any other standing in for it answers what the caller left out. */
+export function emptySelect<E>(meta: EntityMeta<E>): UqlUsageError {
+  return new UqlUsageError(`a read of '${meta.entity.name}' is left no field: name one in $select`);
 }
 
 /** `satisfies` ties this to {@link FieldUpdateOp}, so renaming an operator breaks it at compile time. */
@@ -587,84 +269,6 @@ export function applyFilters<E>(meta: EntityMeta<E>, whereMap: QueryWhere<E>, op
 }
 
 /**
- * Holds rows a statement doing `write` writes to the entity's policies under the ambient context, before the write: a
- * field the check pins to one value is filled into an inserted row leaving it out, and refused where a row sets
- * another. Answers what the rows themselves cannot settle, which the querier reads back inside the write's
- * transaction. See architecture/row-level-security.md.
- */
-export function guardWrite<E, R extends EntityData<E> | UpdatePayload<E>>(
-  meta: EntityMeta<E>,
-  rows: readonly R[],
-  write: EntityAccess,
-): QueryWhere<E> | undefined {
-  const context = getContext();
-  const check = policyWhere(meta, write, '$new', context);
-  if (check === undefined || check === true) {
-    return undefined;
-  }
-  if (check === false) {
-    throw new UqlSecurityError(`no policy of '${entityName(meta)}' lets this context ${write} a row`);
-  }
-  const { pinned, rest } = pinnedFields(meta, check);
-  for (const [key, value] of pinned) {
-    for (const row of rows) {
-      if (row[key] === undefined) {
-        if (write === 'insert') {
-          row[key] = value as R[typeof key];
-        }
-      } else if (row[key] !== value) {
-        throw new UqlSecurityError(`'${entityName(meta)}' row sets '${key}' where its policies do not let it`);
-      }
-    }
-  }
-  const scope = policyWhere(meta, write, '$old', context);
-  const held = typeof scope === 'object' ? pinnedFields(meta, scope).pinned : [];
-  const settles = ([key, value]: [FieldKey<E>, unknown]) =>
-    write === 'insert' ||
-    rows.every((row) => row[key] !== undefined) ||
-    held.some(([at, holds]) => at === key && holds === value);
-  return !rest && pinned.every(settles) ? undefined : check;
-}
-
-/**
- * The fields `where` pins to one value, each a top-level equality it ANDs, and whether anything else is left of it:
- * an operator, a list, a relation, SQL or an `$or`, which only the database answers for a row.
- */
-function pinnedFields<E>(
-  meta: EntityMeta<E>,
-  where: QueryWhere<E>,
-): { pinned: [FieldKey<E>, unknown][]; rest: boolean } {
-  const entries = conjuncts(where).flatMap((part): [string, unknown][] => Object.entries(part));
-  const pinned = entries.filter((entry): entry is [FieldKey<E>, unknown] => {
-    const [key, value] = entry;
-    return !!meta.fields[key as FieldKey<E>] && isScalarValue(value);
-  });
-  return { pinned, rest: pinned.length < entries.length };
-}
-
-/** A value a field is compared to as it is: no operator map, list or SQL. */
-function isScalarValue(value: unknown): boolean {
-  return !(value instanceof QuerySql) && !Array.isArray(value) && !isOperatorObject(value) && value !== null;
-}
-
-/**
- * Parsed entry from a `$group` map - either a raw group key or an aggregate function call.
- */
-export type ParsedGroupEntry<E = object> =
-  | {
-      readonly kind: 'key';
-      readonly alias: string;
-      /** The field it reads, behind the to-one relations leading to it: `['transaction', 'orderId']`. */
-      readonly path: readonly string[];
-    }
-  | (AggregateCall<E> & {
-      readonly kind: 'fn';
-      readonly alias: string;
-      /** `true` for `$countDistinct`: `COUNT(DISTINCT field)`. */
-      readonly distinct: boolean;
-    });
-
-/**
  * The `$size` of a relation condition, `{ comments: { $size: { $gte: 2 } } }`, or `undefined` where it
  * filters the target's fields; a mix of the two, `{ $size: 2, name: 'x' }`, is refused.
  */
@@ -695,71 +299,6 @@ export function parseSortByCount(val: unknown): unknown {
   return val.$count;
 }
 
-/**
- * Parse the `$group` (grouped columns) and `$select` (computed aggregates) maps into structured
- * entries consumable by any dialect. Grouped columns come first, then computed columns.
- */
-export function parseGroupMap<E>(group?: QueryGroupMap<E>, select?: QueryAggMap<E>): ParsedGroupEntry<E>[] {
-  const entries: ParsedGroupEntry<E>[] = [];
-  const groupMap = group ?? {};
-  for (const alias of getKeys(groupMap)) {
-    const ref: unknown = groupMap[alias];
-    if (ref) {
-      entries.push({ kind: 'key', alias, path: ref === true ? [alias] : groupRefPath(alias, ref) });
-    }
-  }
-  if (!select) {
-    return entries;
-  }
-  for (const alias of getKeys(select)) {
-    const { $where: where } = select[alias];
-    if (where) {
-      assertNoUndefined(where, `the $where of aggregate '${alias}'`);
-    }
-    const call: Readonly<Record<string, unknown>> = select[alias];
-    const key = getKeys(call).find((name) => name !== '$where');
-    if (key === undefined) {
-      throw new UqlUsageError(`aggregate '${alias}' names no op, only a $where`);
-    }
-    // `$countDistinct` normalizes to `$count` plus a `distinct` flag.
-    const { op, distinct } = resolveAggregateOp(key);
-    const field = aggregateField(alias, call[key]);
-    if (field === undefined && (op !== '$count' || distinct)) {
-      throw new UqlUsageError(`aggregate '${alias}' takes '*' only as a $count`);
-    }
-    entries.push({ kind: 'fn', alias, op, distinct, ...(field && { field }), ...(hasKeys(where) ? { where } : {}) });
-  }
-  return entries;
-}
-
-/** The path a group key's `{ transaction: { orderId: true } }` names, one key at each level. */
-function groupRefPath(alias: string, ref: unknown): string[] {
-  const [key, ...rest] = isRecord(ref) ? getKeys(ref) : [];
-  if (!isRecord(ref) || key === undefined || rest.length) {
-    throw new UqlUsageError(`$group '${alias}' names one field by the path to it: got ${JSON.stringify(ref)}`);
-  }
-  return ref[key] === true ? [key] : [key, ...groupRefPath(alias, ref[key])];
-}
-
-/** The field an aggregate reads, the one its `{ field: true }` names; none for `'*'`, which counts the rows. */
-function aggregateField(alias: string, arg: unknown): string | undefined {
-  if (arg === '*') {
-    return undefined;
-  }
-  const [field, ...rest] = namedKeys(arg);
-  if (field === undefined || rest.length) {
-    throw new UqlUsageError(
-      `aggregate '${alias}' takes one field as { field: true }, or '*': got ${JSON.stringify(arg)}`,
-    );
-  }
-  return field;
-}
-
-/** The keys a `{ key: true }` map switches on; anything that is not such a map switches on none. */
-function namedKeys(map: unknown): string[] {
-  return isRecord(map) ? getKeys(map).filter((key) => map[key]) : [];
-}
-
 /** A JSON object, matched by what it holds: a plain object with no operator key. */
 export function isJsonObject(value: unknown): value is Record<string, unknown> {
   return isPlainObject(value) && !isOperatorObject(value);
@@ -776,120 +315,4 @@ export function assertNonNegativeInteger(value: number, clause: string): number 
     throw new UqlUsageError(`${clause} must be a non-negative integer, got ${value}`);
   }
   return value;
-}
-
-/**
- * Rejects a `$having`/`$sort` key naming something an aggregate does not emit. Its rows are its
- * `$group` columns and its `$select` aliases; anything else is a value that is not there. Shared so
- * SQL and MongoDB refuse the same query with the same words.
- */
-export function throwUnknownAggregateColumn(key: string, clause: string): never {
-  throw new UqlUsageError(`cannot ${clause} by '${key}': it is neither a $group column nor a $select alias`);
-}
-
-/** {@link throwUnknownAggregateColumn} over every key of a clause, for backends that check up front. */
-export function assertAggregateColumns(clauseMap: object, emitted: ReadonlySet<string>, clause: string): void {
-  for (const key of getKeys(clauseMap)) {
-    if (!emitted.has(key)) {
-      throwUnknownAggregateColumn(key, clause);
-    }
-  }
-}
-
-/** The text-search config a fulltext index builds with where it states none: language-neutral, no stemming. */
-const DEFAULT_TEXT_CONFIG = 'simple';
-
-/** The text-search config a fulltext index builds with, which a search it serves has to parse with too. */
-export function fulltextConfig(index: { readonly config?: string }): string {
-  return index.config ?? DEFAULT_TEXT_CONFIG;
-}
-
-/** The largest weight MongoDB's text index takes, which truncates a fraction to the whole number below. */
-const MAX_TEXT_WEIGHT = 99_999;
-
-/**
- * Each column's weight in a fulltext index, 1 where it states none, or none at all where they are alike.
- * Checked wherever it is read, so the migration, the search and its rank refuse the same declaration.
- */
-export function fulltextWeights(index: {
-  readonly type?: IndexType;
-  readonly entries: readonly { readonly weight?: number }[];
-}): readonly number[] | undefined {
-  if (!index.entries.some((entry) => entry.weight !== undefined)) {
-    return undefined;
-  }
-  if (index.type !== 'fulltext') {
-    throw new UqlUsageError(`a column weight ranks a fulltext index, and this one is ${index.type ?? 'btree'}`);
-  }
-  const weights = index.entries.map(({ weight = 1 }) => {
-    if (!Number.isInteger(weight) || weight < 1 || weight > MAX_TEXT_WEIGHT) {
-      throw new UqlUsageError(`a column weight is a whole number from 1 to ${MAX_TEXT_WEIGHT}, not ${weight}`);
-    }
-    return weight;
-  });
-  return new Set(weights).size > 1 ? weights : undefined;
-}
-
-/**
- * A weighted fulltext index's lightest weight, and what each column weighs beyond it: the score over every
- * column counts the lightest, and a column weighing more adds its own score times the rest.
- */
-export function textWeightSteps(weights: readonly number[]): { lightest: number; extra: number[] } {
-  const lightest = Math.min(...weights);
-  return { lightest, extra: weights.map((weight) => weight - lightest) };
-}
-
-/** The fulltext index over exactly `fields`, in order, which a search of them is served by. */
-export function fulltextIndexOver<E>(meta: EntityMeta<E>, fields: readonly string[]): EntityIndexMeta<E> | undefined {
-  return meta.indexes?.find(
-    (index) =>
-      index.type === 'fulltext' &&
-      index.entries.length === fields.length &&
-      index.entries.every((entry, at) => entry.column === fields[at]),
-  );
-}
-
-/** How a `$sort` orders by `$text`: its direction, and the name it answers the relevance under, if any. */
-export function textSortOf<E>(
-  sort: QuerySortMap<E> | undefined,
-): { readonly order: QuerySortDirection; readonly project?: string } | undefined {
-  const text = sort?.$text;
-  if (text === undefined) {
-    return undefined;
-  }
-  return isRecord(text) ? { order: text.$order ?? 'desc', project: text.$project } : { order: text };
-}
-
-/**
- * The search a `$sort` by `$text` ranks by: the one at the root of the same query's `$where`. A nested or
- * negated one has no score to order by, and MongoDB scores only the one `$text` it allows.
- */
-export function rankedTextSearch<E>(where: QueryWhere<E> | undefined): QueryTextSearchOptions<E> {
-  if (!where?.$text) {
-    throw new UqlUsageError('$sort by $text ranks by the $text at the root of $where, which this query has none of');
-  }
-  return where.$text;
-}
-
-/**
- * The fields a `$text` searches: those it names, or else the columns of the entity's fulltext index,
- * the declaration MySQL's `MATCH` has to name exactly and a MongoDB text index already is. Refused
- * where neither says, rather than guessed: every engine answers a guess with an error of its own.
- */
-export function textSearchFields<E>(meta: EntityMeta<E>, search: QueryTextSearchOptions<E>): readonly string[] {
-  const named = namedKeys(search.$fields);
-  if (named.length) {
-    return named;
-  }
-  const fulltext = (meta.indexes ?? []).filter((index) => index.type === 'fulltext');
-  if (fulltext.length === 1) {
-    return fulltext[0].entries.flatMap((entry) => entry.column ?? []);
-  }
-  const name = entityName(meta);
-  const declared = fulltext.length
-    ? `${fulltext.length} fulltext indexes to choose from`
-    : 'no fulltext index to search';
-  throw new UqlUsageError(
-    `$text on '${name}' names no $fields, and '${name}' declares ${declared}. Name them with $fields.`,
-  );
 }

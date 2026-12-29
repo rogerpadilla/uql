@@ -1,18 +1,19 @@
 import { foreignKeysOf, getMeta } from '../entity/metadata/definition.js';
-import { fieldOf } from '../entity/metadata/lookup.js';
+import { fieldOf, findField } from '../entity/metadata/lookup.js';
 import type {
   IndexEntry,
   EntityIndexMeta,
   EntityMeta,
   EntityWhereMeta,
+  FieldMeta,
   FieldOptions,
   AbstractType,
 } from '../type/index.js';
 import { declaredIndexes, enumCheck, ownedCheck, renderIndex } from '../util/ddlExpression.util.js';
-import { fulltextWeights, textWeightSteps } from '../util/dialect.util.js';
 import { isInlinedExpression } from '../util/field.util.js';
 import { entryColumn, entryColumns, renamedEntry } from '../util/indexEntry.util.js';
 import { definedEntries } from '../util/object.util.js';
+import { fulltextWeights, textWeightSteps } from '../util/search.util.js';
 import { derivedForeignKeyName, derivedIndexName } from '../util/sql.util.js';
 import { declaredColumn } from './declaredColumn.js';
 import { lookupColumns } from './indexColumns.js';
@@ -99,7 +100,7 @@ function addTableFromEntity(ctx: BuildContext, meta: EntityMeta<object>): TableN
   const notNull = ctx.vectorIndexRequiresNotNull ? vectorIndexedEntries(meta) : new Set<string>();
 
   // Add columns from fields
-  for (const [key, field] of definedEntries(meta.fields)) {
+  for (const [key, field] of definedEntries<string, FieldMeta>(meta.fields)) {
     // An inlined expression has no column; a stored one is a column like any other.
     if (isInlinedExpression(field)) continue;
 
@@ -167,7 +168,7 @@ function addRelationshipsFromEntity(ctx: BuildContext, meta: EntityMeta<object>,
       // Falls back to the FK column's own `onDelete`, which is what makes a bare
       // `f.references(() => X).onDelete(...)` work with no relation declared at all.
       onDelete:
-        foreignKey.onDelete ?? meta.fields[foreignKey.references[0].local]?.onDelete ?? ctx.defaultForeignKeyAction,
+        foreignKey.onDelete ?? findField(meta, foreignKey.references[0].local)?.onDelete ?? ctx.defaultForeignKeyAction,
       onUpdate: foreignKey.onUpdate ?? ctx.defaultForeignKeyAction,
     });
   }
@@ -192,7 +193,7 @@ function addIndexesFromEntity(ctx: BuildContext, meta: EntityMeta<object>, table
  */
 function addForeignKeyIndexes(ctx: BuildContext, meta: EntityMeta<object>, table: TableNode): void {
   const optedOut = new Set(
-    definedEntries(meta.fields).flatMap(([key, field]) =>
+    definedEntries<string, FieldMeta>(meta.fields).flatMap(([key, field]) =>
       field.index === false ? [ctx.resolveColumnName(key, field)] : [],
     ),
   );
@@ -216,7 +217,7 @@ function isIndexedBy(table: TableNode, columns: readonly string[]): boolean {
 
 /** The column the member `key` of `meta` maps to, or `undefined` where the entity has no such member. */
 function fieldColumn(ctx: BuildContext, meta: EntityMeta<object>, key: string): string | undefined {
-  const field = meta.fields[key];
+  const field = findField(meta, key);
   return field && ctx.resolveColumnName(key, field);
 }
 

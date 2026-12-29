@@ -1,4 +1,4 @@
-import type { SelectTerm } from '../dialect/abstractSqlDialect.js';
+import type { SelectTerm } from '../dialect/readSqlDialect.js';
 import type { EntityMeta, EntityPredicate, EntityWrite, FieldKey, UpdatePayload } from './entity.js';
 import type { EngineName } from './querier.js';
 import type { Query, QueryPage, QueryRenderOptions, QuerySearch, QueryUpsert, RelationQuery } from './query.js';
@@ -152,10 +152,11 @@ export interface DialectFeatures {
   readonly serverSideCursors: boolean;
   /**
    * Whether an `UPDATE` or `DELETE` can read a relation in its filter. False on MongoDB, whose filter
-   * hosts no lookup, and on Turso's engine, which cannot resolve the written table inside a subquery:
-   * such a write reads the ids of the rows it names first.
+   * hosts no lookup, and on Turso's engine, which cannot resolve the written table inside a subquery;
+   * `'otherTables'` on MySQL, which reads any but the one it writes. Such a write reads the ids of the
+   * rows it names first.
    */
-  readonly correlatedWrites: boolean;
+  readonly correlatedWrites: boolean | 'otherTables';
   /**
    * The writes whose statement reports the rows it wrote, `RETURNING` or SQL Server's `OUTPUT`, so a write
    * `returning` them reads them off it. MySQL reports none, MariaDB every write but `UPDATE`, the others all four.

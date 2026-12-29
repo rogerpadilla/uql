@@ -1,12 +1,10 @@
-import { pastPolicies, withContext } from '../context/context.js';
-import { getMeta, idOf, namesEvery, namesKey, relationOf } from '../entity/index.js';
-import { type KeyedRow, soleId, whyReadOnly } from '../entity/metadata/definition.js';
-import { assertOwnRows } from '../entity/metadata/lookup.js';
-
-import { getContext } from '../context/context.js';
+import { getContext, underNoCaller } from '../context/context.js';
 import type { AbstractDialect } from '../dialect/abstractDialect.js';
 import { SAVEPOINT_PREFIX } from '../dialect/aliases.js';
 import { namesRows } from '../dialect/operators.js';
+import { getMeta, idOf, namesEvery, namesKey, relationOf } from '../entity/index.js';
+import { type KeyedRow, soleId, whyReadOnly } from '../entity/metadata/definition.js';
+import { assertOwnRows } from '../entity/metadata/lookup.js';
 import type {
   EntityAccess,
   BooleanLike,
@@ -51,7 +49,7 @@ import type {
   RefreshedEntity,
   WritableEntity,
 } from '../type/index.js';
-import { parseQueryLock } from '../type/index.js';
+import { parseQueryLock, DELETING, SETTLED } from '../type/index.js';
 import {
   childrenExcept,
   childrenOf,
@@ -64,7 +62,6 @@ import {
   deletionOf,
   hasKeys,
   getRelationRequestSummary,
-  guardWrite,
   idOnlyQuery,
   keyJoins,
   keySet,
@@ -93,15 +90,10 @@ import {
   holdsForeignKey,
   noop,
 } from '../util/index.js';
-import {
-  type BoundWhere,
-  movesRefused,
-  oldReads,
-  onWritten,
-  pairsRows,
-  policyTransitions,
-} from '../util/policy.util.js';
+import { asWhere, policyWhere } from '../util/policy.util.js';
 import { UqlOptimisticLockError, UqlSecurityError, UqlUsageError } from '../util/uqlError.js';
+import { guardRows } from './guardWrite.js';
+import { AS_STORED, heldTransitions, type HeldWrite, heldWrite } from './heldWrite.js';
 import { keysetRead } from './keyset.js';
 import { enrichError } from './queryError.js';
 import {
@@ -115,6 +107,7 @@ import {
   slotOf,
   type TransactionScope,
   type TransactionSlot,
+  rootOf,
 } from './transaction.js';
 
 /**
@@ -367,24 +360,6 @@ async function runCallbacks(callbacks: readonly (() => unknown)[]): Promise<void
  * to the policies an update is.
  */
 const UPDATING_DELETED: StatementOptions = { ...withDeleted(), access: 'update' };
-
-/** The ids of the rows a write wrote, `undefined` for one it cannot name. */
-type WrittenIds<E> = readonly (EntityId<E> | undefined)[];
-
-/**
- * A write run as its policies ask, see `guarded`: over the rows `found` names where an update found them first, and
- * `reads` where it reads rows around the write.
- */
-type HeldWrite<E> = {
-  <T>(run: () => Promise<T>, written: (result: T) => WrittenIds<E>, found?: readonly EntityId<E>[]): Promise<T>;
-  readonly reads: boolean;
-};
-
-/** What a row an update found owes its transitions once written: its signature, and the conditions left for it. */
-type Owed<E> = { signature: string; readonly left: QueryWhere<E>[] };
-
-/** A read of rows as they are stored, past filters, run {@link pastPolicies}: what checks a write the policies settled. */
-const UNFILTERED: StatementOptions = { filters: false };
 
 const STREAM_HOLDS_QUERIER =
   'a stream is reading on this querier: run the statement after its loop, or on another querier';
@@ -698,7 +673,7 @@ export abstract class AbstractQuerier implements Querier {
 
   /** See {@link UniversalQuerier.refreshView}: run under no caller, so the database binds none it would read. */
   refreshView<E extends RefreshedEntity>(entity: Type<E>): Promise<void> {
-    return withContext({}, () => this.internalRefreshView(entity));
+    return underNoCaller(() => this.internalRefreshView(entity));
   }
 
   protected abstract internalRefreshView<E extends object>(entity: Type<E>): Promise<void>;
@@ -786,8 +761,16 @@ export abstract class AbstractQuerier implements Querier {
   /** Inserts `rows` as {@link insertRows} does, answering the key each got. */
   private async insertedIds<E extends object>(entity: Type<E>, rows: E[]): Promise<NonNullable<WrittenId<E>>[]> {
     const meta = getMeta(entity);
-    await this.insertRows(entity, rows, (inserting) => this.internalInsertMany(entity, inserting));
+    await this.insertRows(entity, rows, this.insertUnreported(entity));
     return writtenIds(meta, rows);
+  }
+
+  /** An insert of rows of `entity` that reports none: their keys land on them. */
+  private insertUnreported<E extends object>(entity: Type<E>): (rows: EntityData<E>[]) => Promise<never[]> {
+    return async (rows) => {
+      await this.internalInsertMany(entity, rows);
+      return [];
+    };
   }
 
   /** `insert` of `payload` between the insert hooks, {@link atomically} where it writes relations too. */
@@ -859,178 +842,118 @@ export abstract class AbstractQuerier implements Querier {
   private async insertRows<E extends object, T>(
     entity: Type<E>,
     rows: EntityData<E>[],
-    insert: (rows: EntityData<E>[]) => Promise<T>,
-  ): Promise<T> {
+    insert: (rows: EntityData<E>[]) => Promise<T[]>,
+  ): Promise<T[]> {
     const meta = getMeta(entity);
     await this.writeHeldReferences(entity, rows);
     fillOnFields(meta, rows, 'onInsert');
-    const write = async () => {
-      const inserted = await insert(rows);
-      await this.insertChildren(entity, rows);
-      return inserted;
-    };
-    if (!meta.policies?.length) {
-      return write();
-    }
+    const inserted = meta.policies?.length ? await this.insertHeld(entity, rows, insert) : await insert(rows);
+    // After the rows are held to their policies, so none is let in by its own children.
+    await this.insertChildren(entity, rows);
+    return inserted;
+  }
+
+  /** `insert` of `rows` held to their policies, in as many batches as the check asks. */
+  private insertHeld<E extends object, T>(
+    entity: Type<E>,
+    rows: EntityData<E>[],
+    insert: (rows: EntityData<E>[]) => Promise<T[]>,
+  ): Promise<T[]> {
+    const meta = getMeta(entity);
     const held = this.guarded(entity, rows, 'insert');
-    return held(write, () => rows.map((row) => idOf(meta, row)));
+    return this.inChecks(held, rows, (batch) =>
+      held(() => insert(batch), { written: () => batch.map((row) => idOf(meta, row)) }),
+    );
+  }
+
+  /** `write` over `rows` in batches as large as `held` checks, all or none: a batch checked may vouch for the next. */
+  private inChecks<E, R, T>(held: HeldWrite<E>, rows: R[], write: (batch: R[]) => Promise<T[]>): Promise<T[]> {
+    if (rows.length <= held.rowsPerCheck) {
+      return write(rows);
+    }
+    return this.atomically(async () => {
+      const written: T[] = [];
+      for (const batch of chunk(rows, held.rowsPerCheck)) {
+        written.push(...(await write(batch)));
+      }
+      return written;
+    });
   }
 
   /**
-   * How a statement doing `write` to `rows` runs where this pool reads rows to hold it to the check {@link guardWrite}
-   * answers and, for an update, to the transitions: alone where neither applies; else in a transaction reading each
-   * found row before the write, refusing one no transition lets go unwritten, then each written row after it against
-   * the check and what its transitions leave. A write read around is refused where no transaction undoes it.
+   * `write` over the rows `ids` names, as many at once as `held` checks, in lists the engine's bind budget allows,
+   * summing what each changed.
    */
+  private async writeHeld<E extends object>(
+    entity: Type<E>,
+    held: HeldWrite<E>,
+    ids: EntityId<E>[],
+    write: (batch: EntityId<E>[]) => Promise<number>,
+  ): Promise<number> {
+    const keyCount = getMeta(entity).ids.length;
+    const counts = await this.inChecks(held, ids, async (found) => [
+      await held(() => this.writeBatches(found, keyCount, write), { found, written: () => found }),
+    ]);
+    return counts.reduce((sum, count) => sum + count, 0);
+  }
+
+  /** How a statement doing `write` to `rows` runs under their policies: see {@link heldWrite}. */
   private guarded<E extends object, R extends EntityData<E> | UpdatePayload<E>>(
     entity: Type<E>,
     rows: readonly R[],
     write: EntityAccess,
+    stamped?: FieldKey<E>,
   ): HeldWrite<E> {
-    const meta = getMeta(entity);
-    const check = this.guardRows(meta, rows, write);
-    const checked = this.dialect.policies.checks ? check : undefined;
-    const transitions = pairsRows(write) ? this.heldTransitions(meta) : [];
-    const reads = !!checked || transitions.length > 0;
-    const held = <T>(run: () => Promise<T>, written: (result: T) => WrittenIds<E>, found?: readonly EntityId<E>[]) => {
-      if (!reads) {
-        return run();
-      }
-      if (!this.undoesSteps()) {
-        throw new UqlUsageError(
-          `'${entity.name}' policies check written rows by reading them back, which needs a transaction ${this.dialect.engineName} holds none of here`,
+    const host = {
+      undoable: <T>(work: () => Promise<T>) => this.undoable(entity, work),
+      keysHolding: (ids: readonly EntityId<E>[], where: QueryWhere<E>) => this.keysHolding(entity, ids, where),
+      countHolding: (ids: readonly EntityId<E>[], where: readonly QueryWhere<E>[]) => {
+        const meta = getMeta(entity);
+        return this.writeBatches(ids, meta.ids.length, (batch) =>
+          this.internalCount(entity, { $where: whereAnd(whereIds(meta, batch), where) }, AS_STORED),
         );
-      }
-      return this.atomically(async () => {
-        const owed = await this.transitionsOwed(entity, found ?? [], transitions);
-        const result = await run();
-        await this.holdWritten(entity, written(result), checked, owed);
-        return result;
-      });
+      },
     };
-    return Object.assign(held, { reads });
-  }
-
-  /** The transitions this pool holds an update of `meta` to under the context: none where the database holds them. */
-  private heldTransitions<E>(meta: EntityMeta<E>): (QueryWhere<E> | false)[] {
-    return this.dialect.policies.checks && meta.policies?.length ? policyTransitions(meta, getContext()) : [];
+    return heldWrite(this.dialect.policies, entity, rows, write, host, stamped);
   }
 
   /**
-   * What each row `found` names owes `transitions` once written, by its {@link rowKey}: each reads the row as found
-   * first, and one that lets it go nowhere refuses the write before it runs. Rows holding alike owe alike.
+   * Runs `work`, a checked write of `entity`, so its failure undoes it, whatever its caller makes of the error: a
+   * savepoint inside a transaction, or, on an engine with none, that transaction refused at its commit. Refused where
+   * no transaction would undo its steps.
    */
-  private async transitionsOwed<E extends object>(
-    entity: Type<E>,
-    found: readonly EntityId<E>[],
-    transitions: readonly (QueryWhere<E> | false)[],
-  ): Promise<Map<string, Owed<E>>> {
-    const meta = getMeta(entity);
-    const refused = () => new UqlSecurityError(movesRefused(entity.name));
-    const live = transitions.filter((transition): transition is QueryWhere<E> => transition !== false);
-    if (live.length < transitions.length) {
-      throw refused();
+  private async undoable<T>(entity: Type<object>, work: () => Promise<T>): Promise<T> {
+    if (this.dialect.features.transactions) {
+      return this.transaction(work);
     }
-    const owed = new Map<string, Owed<E>>(
-      found.map((id) => [rowKey(whereIds(meta, id), meta.ids), { signature: '', left: [] }]),
-    );
-    for (const transition of live) {
-      const holding = await Promise.all(oldReads(transition).map((read) => this.idsHolding(entity, found, read)));
-      const folded = new Map<string, BoundWhere<E>>();
-      for (const [key, row] of owed) {
-        const signature = holding.map((ids) => (ids.has(key) ? '1' : '0')).join('');
-        let left = folded.get(signature);
-        if (left === undefined) {
-          left = onWritten(transition, (at) => signature[at] === '1');
-          folded.set(signature, left);
-        }
-        if (left === false) {
-          throw refused();
-        }
-        row.signature += `${signature}.`;
-        if (left !== true) {
-          row.left.push(left);
-        }
-      }
+    const scope = this.scopeHere();
+    if (!scope) {
+      throw new UqlUsageError(
+        `'${entity.name}' policies check written rows by reading them back, which needs a transaction ${this.dialect.engineName} holds none of here`,
+      );
     }
-    return owed;
+    try {
+      return await work();
+    } catch (err) {
+      rootOf(scope).refused = err;
+      throw err;
+    }
   }
 
   /** The {@link rowKey}s of the rows among `ids` holding `where` as they are stored. */
-  private async idsHolding<E extends object>(
+  private async keysHolding<E extends object>(
     entity: Type<E>,
     ids: readonly EntityId<E>[],
     where: QueryWhere<E>,
-  ): Promise<Set<string>> {
+  ): Promise<ReadonlySet<string>> {
     const meta = getMeta(entity);
     const holding = new Set<string>();
     const named = ids.map((id) => whereIds(meta, id));
     for (const q of this.keyedReads<E>(meta.ids, named, meta.ids)) {
-      const read = { ...q, $where: whereAnd(q.$where, [where]) };
-      const rows = await pastPolicies(() => this.internalFindMany(entity, read, UNFILTERED));
+      const rows = await this.internalFindMany(entity, { ...q, $where: whereAnd(q.$where, [where]) }, AS_STORED);
       rows.forEach((row) => holding.add(rowKey(row, meta.ids)));
     }
     return holding;
-  }
-
-  /**
-   * {@link guardWrite} where this pool guards writes: it pins and refuses `rows`, answering the check left to read
-   * them back against.
-   */
-  private guardRows<E, R extends EntityData<E> | UpdatePayload<E>>(
-    meta: EntityMeta<E>,
-    rows: readonly R[],
-    write: EntityAccess,
-  ): QueryWhere<E> | undefined {
-    return this.dialect.policies.guards ? guardWrite(meta, rows, write) : undefined;
-  }
-
-  /** Whether {@link atomically} undoes every step of a write that fails partway: a transaction holds them. */
-  private undoesSteps(): boolean {
-    return this.dialect.features.transactions || this.scopeHere() !== undefined;
-  }
-
-  /**
-   * Refuses, undoing the write, where any row `ids` names does not hold `check` and what `owed` holds it to once
-   * written: one count per distinct predicate.
-   */
-  private async holdWritten<E extends object>(
-    entity: Type<E>,
-    ids: WrittenIds<E>,
-    check: QueryWhere<E> | undefined,
-    owed: ReadonlyMap<string, Owed<E>>,
-  ): Promise<void> {
-    const meta = getMeta(entity);
-    const known = ids.filter((id): id is EntityId<E> => id !== undefined);
-    if (known.length < ids.length) {
-      throw new UqlUsageError(
-        `'${entity.name}' wrote a row whose key it cannot read back to check against its policies`,
-      );
-    }
-    const groups = new Map<string, { readonly where: QueryWhere<E>[]; readonly ids: EntityId<E>[] }>();
-    for (const id of known) {
-      const row = owed.get(rowKey(whereIds(meta, id), meta.ids));
-      const signature = row?.signature ?? '';
-      let group = groups.get(signature);
-      if (!group) {
-        group = { where: [...(check ? [check] : []), ...(row?.left ?? [])], ids: [] };
-        groups.set(signature, group);
-      }
-      group.ids.push(id);
-    }
-    for (const group of groups.values()) {
-      if (!group.where.length) {
-        continue;
-      }
-      const holding = await this.writeBatches(group.ids, meta.ids.length, (batch) =>
-        pastPolicies(() =>
-          this.internalCount(entity, { $where: whereAnd(whereIds(meta, batch), group.where) }, UNFILTERED),
-        ),
-      );
-      if (holding < group.ids.length) {
-        throw new UqlSecurityError(`a row written to '${entity.name}' does not hold its policies under this context`);
-      }
-    }
   }
 
   /** Writes `rows`, its columns only, and onto each one the key the database generated for it, where it can tell. */
@@ -1134,11 +1057,18 @@ export abstract class AbstractQuerier implements Querier {
     const meta = getMeta(entity);
     const read = [...keys, ...meta.ids];
     const held = await this.prepareUpdate(entity, row);
-    const rows = await held(
-      () => writes.update(entity, q, row, opts, read),
-      (written) => written.map((it) => idOf(meta, it)),
-    );
-    return this.returned(entity, rows, keys);
+    const written = (rows: E[]) => rows.map((it) => idOf(meta, it));
+    if (held.rowsPerCheck === Infinity) {
+      return this.returned(entity, await held(() => writes.update(entity, q, row, opts, read), { written }), keys);
+    }
+    // Its check asks which rows the update moves, so they are read first.
+    return this.atomically(async () => {
+      const ids = await this.settleIds(entity, q, opts);
+      const rows = await this.inChecks(held, ids, (found) =>
+        held(() => writes.update(entity, { $where: whereIds(meta, found) }, row, opts, read), { found, written }),
+      );
+      return this.returned(entity, rows, keys);
+    });
   }
 
   /**
@@ -1175,39 +1105,55 @@ export abstract class AbstractQuerier implements Querier {
     const meta = getMeta(entity);
     const held = await this.prepareUpdate(entity, row);
     const relKeys = ownedRelations(meta).filter((key) => Object.hasOwn(row, key));
-    const settles = !!relKeys.length || this.settlesWrite(entity, q, opts);
     if (lockKey) {
-      assertLockableUpdate(meta, q, settles);
-      const lock = lockVersion(meta, lockKey, q, row);
-      row[lockKey] = lock.next as E[FieldKey<E>];
-      const id = idOf(meta, { ...q.$where });
-      const changed = (count: number) => (count ? [id] : []);
-      const changes = await held(() => this.internalUpdateMany(entity, lock.q, row, opts), changed, [id]);
-      return changes || this.throwStaleVersion(entity, lockKey, q, lock.expected, opts);
+      return this.updateVersioned(entity, q, row, opts, lockKey, held, !!relKeys.length);
     }
-    if (!settles && !settled && !held.reads) {
+    if (!relKeys.length && !settled && !held.reads && !this.settlesWrite(entity, q, opts)) {
       return this.internalUpdateMany(entity, q, row, opts);
     }
-    const write = async (ids: EntityId<E>[]) => {
+    return this.atomically(async () => {
+      const ids = settled ?? (await this.settleIds(entity, q, opts));
       if (!ids.length) {
         return 0;
       }
-      const changes = await this.writeBatches(ids, meta.ids.length, (batch) =>
-        this.internalUpdateMany(entity, { $where: whereIds(meta, batch) }, row, opts),
+      const changes = await this.writeHeld(entity, held, ids, (batch) =>
+        this.internalUpdateMany(entity, { $where: whereIds(meta, batch) }, row, { ...opts, [SETTLED]: true }),
       );
+      // After the rows are held to their policies, so none is let through by its own children.
       for (const relKey of relKeys) {
         await this.replaceChildren(entity, relKey, ids, row[relKey]);
       }
       return changes;
-    };
-    return this.atomically(async () => {
-      const ids = settled ?? (await this.settleIds(entity, q, opts));
-      return held(
-        () => write(ids),
-        () => ids,
-        ids,
-      );
     });
+  }
+
+  /** Writes the one row `q` names by its id where it is still at the version `row` carries, and moves it on. */
+  private async updateVersioned<E extends object>(
+    entity: Type<E>,
+    q: QuerySearch<E>,
+    row: UpdatePayload<E>,
+    opts: StatementOptions | undefined,
+    lockKey: FieldKey<E>,
+    held: HeldWrite<E>,
+    writesChildren: boolean,
+  ): Promise<number> {
+    const meta = getMeta(entity);
+    // A relation the caller's filter reads would have to be read before the write, and could change in between, so it is
+    // refused. One the policies read is read first below, the version still guarding the content.
+    const readsFirst = isPagedQuery(q) || !this.dialect.hostsWriteFilter(entity, q.$where, { ...opts, ...AS_STORED });
+    assertLockableUpdate(meta, q, writesChildren || readsFirst);
+    const lock = lockVersion(meta, lockKey, q, row);
+    row[lockKey] = lock.next as E[FieldKey<E>];
+    const id = idOf(meta, { ...q.$where });
+    const write = () =>
+      held(() => this.internalUpdateMany(entity, lock.q, row, { ...opts, [SETTLED]: true }), {
+        found: [id],
+        written: (count) => (count ? [id] : []),
+      });
+    const changes = this.dialect.hostsWriteFilter(entity, {}, opts)
+      ? await write()
+      : await this.atomically(async () => ((await this.settleIds(entity, q, opts)).length ? write() : 0));
+    return changes || this.throwStaleVersion(entity, lockKey, q, lock.expected, opts);
   }
 
   /**
@@ -1249,17 +1195,14 @@ export abstract class AbstractQuerier implements Querier {
 
   /**
    * Whether a write has to name the rows `q` matches by their ids: no engine pages or orders an update or
-   * delete, and one without {@link DialectFeatures.correlatedWrites} cannot read a relation in its filter.
+   * delete, and some cannot carry its filter.
    */
   private settlesWrite<E extends object>(
     entity: Type<E>,
     q: QuerySearch<E>,
     opts: StatementOptions | undefined,
   ): boolean {
-    const { dialect } = this;
-    return (
-      isPagedQuery(q) || (!dialect.features.correlatedWrites && dialect.constrainsRelations(entity, q.$where, opts))
-    );
+    return isPagedQuery(q) || !this.dialect.hostsWriteFilter(entity, q.$where, opts);
   }
 
   /**
@@ -1303,6 +1246,20 @@ export abstract class AbstractQuerier implements Querier {
   private readForWrite<E extends object>(entity: Type<E>, q: Query<E>, opts?: StatementOptions): Promise<E[]> {
     const held = this.dialect.features.rowLocks && this.scopeHere() ? { ...q, $lock: true } : q;
     return this.internalFindMany(entity, held, opts);
+  }
+
+  /**
+   * The rows a delete reads before it deletes them: as {@link readForWrite}, but where the database holds the policies,
+   * whose lock would hold a row to its update policies and never to its delete ones, which are then asked here.
+   */
+  private readForDelete<E extends object>(entity: Type<E>, q: Query<E>, opts: StatementOptions): Promise<E[]> {
+    const meta = getMeta(entity);
+    const { database } = this.dialect.policies;
+    const scope = database ? policyWhere(meta, accessOf(meta, opts), '$old', getContext()) : undefined;
+    if (scope === undefined) {
+      return this.readForWrite(entity, q, opts);
+    }
+    return this.internalFindMany(entity, { ...q, $where: whereAnd(q.$where, [asWhere(meta, scope)]) }, opts);
   }
 
   /** How the engine writes rows of `meta` and reports them in one statement, or `undefined` where `write` reads them. */
@@ -1447,7 +1404,7 @@ export abstract class AbstractQuerier implements Querier {
     reads: boolean,
   ): Promise<NonNullable<WrittenId<E>>[]> {
     const meta = getMeta(entity);
-    this.guardRows(meta, rows, 'insert');
+    guardRows(this.dialect.policies, meta, rows, 'insert');
     const ids = reads ? await this.readThenUpsert(entity, q, rows) : await this.reportedOrKeptIds(entity, q, rows);
     return rows.map((row, index) => adoptId(meta, row, ids[index] ?? this.unmatched(entity, q, row)));
   }
@@ -1510,7 +1467,7 @@ export abstract class AbstractQuerier implements Querier {
   ): Promise<Partial<E>[]> {
     const meta = getMeta(entity);
     const read = [...new Set([...keys, ...meta.ids, ...getKeys(q.$conflict)])];
-    this.guardRows(meta, rows, 'insert');
+    guardRows(this.dialect.policies, meta, rows, 'insert');
     const written = await this.withKept(
       entity,
       q,
@@ -1605,7 +1562,7 @@ export abstract class AbstractQuerier implements Querier {
       }
       const inserts = rows.filter((_, index) => ids[index] === undefined);
       if (inserts.length) {
-        await this.insertRows(entity, inserts, (inserting) => this.internalInsertMany(entity, inserting));
+        await this.insertRows(entity, inserts, this.insertUnreported(entity));
       }
       return rows.map((row, index) => ids[index] ?? idOf(meta, row));
     });
@@ -1690,7 +1647,7 @@ export abstract class AbstractQuerier implements Querier {
     // A delete hook receives whole rows; without one, only the keys `returning` names and the ids are read.
     const $select = this.watchesDelete(entity) ? undefined : keySet<E>(read);
     return this.atomically(async () => {
-      const rows = await this.readForWrite(entity, { ...q, $select }, deletion.opts);
+      const rows = await this.readForDelete(entity, { ...q, $select }, deletion.opts);
       // `afterLoad` sees copies, as a read's rows, so a delete hook still gets each row as it was read.
       const reported = await this.returned(entity, clone(rows), keys);
       await this.deleteRows(entity, q, rest, rows);
@@ -1713,7 +1670,7 @@ export abstract class AbstractQuerier implements Querier {
       !meta.version &&
       !writesRelations(meta, [payload]) &&
       !this.settlesWrite(entity, q, opts) &&
-      !this.heldTransitions(meta).length
+      !heldTransitions(this.dialect.policies, meta).length
     );
   }
 
@@ -1740,7 +1697,8 @@ export abstract class AbstractQuerier implements Querier {
     const meta = getMeta(entity);
     // A soft delete is an update, held as one: its written row checked, and its transitions. Its stamp is filled as it
     // writes, so the row the guard sees sets no field.
-    const held = this.guarded(entity, [{}], accessOf(meta, opts));
+    const { stamp, opts: reading } = deletionOf(meta, opts);
+    const held = this.guarded(entity, [{}], accessOf(meta, opts), stamp && meta.softDelete);
     if (!read && !held.reads && this.deletesByFilter(entity, q, opts)) {
       return this.internalDeleteMany(entity, q, opts);
     }
@@ -1748,22 +1706,31 @@ export abstract class AbstractQuerier implements Querier {
     const watched = this.watchesDelete(entity);
     return this.atomically(async () => {
       // A hook receives the rows themselves; the ids read off them name the same rows a second read might not.
-      const doomed =
-        read ?? (await this.readForWrite(entity, watched ? q : idOnlyQuery(meta, q), deletionOf(meta, opts).opts));
+      const found = read ?? (await this.readForDelete(entity, watched ? q : idOnlyQuery(meta, q), reading));
+      const already = opts[DELETING]?.get(entity);
+      const doomed = already ? found.filter((row) => !already.has(rowKey(row, meta.ids))) : found;
       if (!doomed.length) {
         return 0;
       }
       const ids = doomed.map((row) => idOf(meta, row));
       await this.emitHook(entity, 'beforeDelete', doomed);
-      const write = () =>
-        this.writeBatches(ids, meta.ids.length, async (batch) => {
-          // Children first: they hold the foreign key, which a schema without `ON DELETE CASCADE` enforces.
-          if (cascades) {
-            await this.deleteChildren(entity, batch, opts);
-          }
-          return this.internalDeleteMany(entity, { $where: whereIds(meta, batch) }, opts);
-        });
-      const changes = await held(write, () => ids, ids);
+      const going = new Set([...(already ?? []), ...doomed.map((row) => rowKey(row, meta.ids))]);
+      const cascading = { ...opts, [DELETING]: new Map(opts[DELETING]).set(entity, going) };
+      const changes = await this.writeHeld(entity, held, ids, async (batch) => {
+        // Children first: they hold the foreign key, which a schema without `ON DELETE CASCADE` enforces.
+        if (cascades) {
+          await this.deleteChildren(entity, batch, cascading);
+        }
+        const deleted = await this.internalDeleteMany(
+          entity,
+          { $where: whereIds(meta, batch) },
+          { ...opts, [SETTLED]: true },
+        );
+        if (cascades && this.dialect.policies.database && deleted < batch.length) {
+          throw new UqlSecurityError(`the policies of '${entity.name}' keep a row whose children this delete took`);
+        }
+        return deleted;
+      });
       await this.emitHook(entity, 'afterDelete', doomed);
       return changes;
     });
@@ -2147,6 +2114,10 @@ export abstract class AbstractQuerier implements Querier {
   private close(commit: boolean): Promise<void> {
     return this.serialize(async () => {
       if (this.holds()) {
+        const refused = commit && this.#slot.held?.scope.refused;
+        if (refused) {
+          throw refused;
+        }
         return this.end(commit);
       }
       if (commit) {

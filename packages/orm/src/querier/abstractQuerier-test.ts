@@ -1,6 +1,7 @@
 import { expect } from 'vitest';
 import { withContext } from '../context/context.js';
 import type { AbstractDialect } from '../dialect/index.js';
+import { createApi } from '../http/api.js';
 import {
   anyUuid,
   assertDefined,
@@ -8,6 +9,12 @@ import {
   AuthoredNote,
   CheckedNote,
   ClosingNote,
+  GuardedAuthor,
+  GuardedNote,
+  InviteClub,
+  InviteMember,
+  InviteCard,
+  hostileCalls,
   LockedNote,
   StagedNote,
   MemberProject,
@@ -57,10 +64,15 @@ import type {
   Type,
 } from '../type/index.js';
 import { refs, withDeleted } from '../util/index.js';
+import { chunk } from '../util/object.util.js';
 import { UqlOptimisticLockError, UqlUsageError } from '../util/uqlError.js';
 import { queryErrorKind } from './queryError.js';
 
 const thrownValue = (thrown: unknown) => thrown;
+/** An answer as text, whatever order an engine reads unsorted rows in: a sorted call's rows are all the text holds. */
+const answerText = (answer: unknown) => `rows ${JSON.stringify(answer)}`;
+/** A refusal by its kind: a driver's own words are its engine's. */
+const refusalText = (thrown: unknown) => `refused ${queryErrorKind(thrown)}`;
 const asTenant = <T>(tenantId: string, fn: () => Promise<T>) => withContext({ tenantCode: tenantId }, fn);
 const asSystem = <T>(fn: () => Promise<T>) => withContext({ system: true }, fn);
 const asUser = <T>(userId: string, fn: () => Promise<T>) => withContext({ userId }, fn);
@@ -3360,6 +3372,54 @@ export abstract class AbstractQuerierIt<
     expect(row).toEqual({ title: 'theirs' });
   }
 
+  /**
+   * Whatever a client sends, its answer says nothing of what the API hides: the same calls over other hidden values
+   * answer alike. So a leak shows whether a hidden value is returned, filtered by, or only sorted by.
+   */
+  async shouldAnswerNoHostileCallByWhatItHides() {
+    const api = createApi({
+      pool: this.pool,
+      include: [GuardedAuthor, GuardedNote],
+      contextOf: () => ({ tenantCode: 'mine' }),
+    });
+    const calls = hostileCalls(150);
+    const answers = async () => {
+      const answered: string[] = [];
+      for (const some of chunk(calls, 10)) {
+        const asked = some.map((call) => api.call(call, undefined).then(answerText, refusalText));
+        answered.push(...(await Promise.all(asked)));
+      }
+      return answered;
+    };
+    const hide = (first: string, second: string) =>
+      asSystem(async () => {
+        await this.querier.updateOneById(GuardedAuthor, 'a1', { secret: first });
+        await this.querier.updateOneById(GuardedAuthor, 'a2', { secret: second });
+        await this.querier.updateOneById(GuardedNote, 'n3', { title: first });
+        await this.querier.updateOneById(GuardedNote, 'n4', { title: second });
+      });
+    await asSystem(async () => {
+      await this.querier.insertMany(GuardedAuthor, [
+        { id: 'a1', name: 'ana' },
+        { id: 'a2', name: 'bob' },
+      ]);
+      await this.querier.insertMany(GuardedNote, [
+        { id: 'n1', tenantId: 'mine', title: 'one', authorId: 'a1' },
+        { id: 'n2', tenantId: 'mine', title: 'two', authorId: 'a2' },
+        { id: 'n3', tenantId: 'theirs', authorId: 'a1' },
+        { id: 'n4', tenantId: 'theirs', authorId: 'a2' },
+      ]);
+    });
+
+    await hide('abc', 'xyz');
+    const before = await answers();
+    await hide('xyz', 'abc');
+
+    expect(await answers()).toEqual(before);
+    // The calls are no use where every one of them is refused.
+    expect(before.filter((answer) => answer.startsWith('rows')).length).toBeGreaterThan(30);
+  }
+
   async shouldReadNoRowWhereThePolicyContextIsMissing() {
     await asTenant('a', () => this.querier.insertOne(TenantNote, { title: 'mine' }));
 
@@ -3374,6 +3434,87 @@ export abstract class AbstractQuerierIt<
 
     expect(queryErrorKind(refused)).toBe('security');
     expect(await asSystem(() => this.querier.count(CheckedNote))).toBe(0);
+  }
+
+  /** A policy reading back the rows it holds takes none just written as its own evidence, as a native one does. */
+  async shouldNotLetAWrittenRowVouchForItself() {
+    await asSystem(async () => {
+      await this.querier.insertMany(InviteClub, [{ id: 'chess' }, { id: 'chef' }]);
+      await this.querier.insertMany(InviteMember, [
+        { clubId: 'chess', userId: 'ana' },
+        { clubId: 'chef', userId: 'eve' },
+      ]);
+    });
+    const asWriter = (userId: string, write: () => Promise<unknown>) =>
+      asUser(userId, () => this.querier.transaction(write)).catch(queryErrorKind);
+    const eve = { clubId: 'chess', userId: 'eve' };
+    const $where = { userId: 'eve' };
+
+    expect(await asWriter('eve', () => this.querier.insertOne(InviteMember, eve))).toBe('security');
+    expect(await asWriter('eve', () => this.querier.insertMany(InviteMember, [eve, { ...eve, userId: 'mal' }]))).toBe(
+      'security',
+    );
+    expect(await asWriter('eve', () => this.querier.updateMany(InviteMember, { $where }, { clubId: 'chess' }))).toBe(
+      'security',
+    );
+    expect(await this.querier.count(InviteMember, { $where: { clubId: 'chess' } })).toBe(1);
+
+    // A refusal undoes its write, whatever the transaction it ran in goes on to do.
+    await asUser('eve', () =>
+      this.querier.transaction(async () => {
+        await this.querier.insertOne(InviteMember, eve).catch(thrownValue);
+      }),
+    ).catch(thrownValue);
+    expect(await this.querier.count(InviteMember, { $where: { clubId: 'chess' } })).toBe(1);
+
+    // A row sent back whole moves nothing the check reads.
+    const [own] = await this.querier.findMany(InviteMember, { $where });
+    expect(await asWriter('eve', () => this.querier.updateMany(InviteMember, { $where }, { ...own, nick: 'w' }))).toBe(
+      1,
+    );
+
+    // One already listed vouches for another, and edits what no policy reads back.
+    expect(await asWriter('eve', () => this.querier.updateMany(InviteMember, { $where }, { nick: 'e' }))).toBe(1);
+    await asWriter('ana', () => this.querier.insertOne(InviteMember, { clubId: 'chess', userId: 'bob' }));
+    expect(await this.querier.count(InviteMember, { $where: { clubId: 'chess' } })).toBe(2);
+  }
+
+  async shouldLockAVersionBesideAPolicyReadingARelation() {
+    await asSystem(async () => {
+      await this.querier.insertMany(InviteClub, [{ id: 'chess' }]);
+      await this.querier.insertMany(InviteMember, [{ clubId: 'chess', userId: 'ana' }]);
+      await this.querier.insertMany(InviteCard, [{ id: 'c1', clubId: 'chess', title: 'first' }]);
+    });
+    const retitle = (userId: string, title: string, version: number) =>
+      asUser(userId, () =>
+        this.querier.transaction(() => this.querier.updateOneById(InviteCard, 'c1', { title, version })),
+      ).catch(queryErrorKind);
+
+    expect(await retitle('eve', 'hers', 0)).toBe('optimisticLock');
+    expect(await retitle('ana', 'second', 0)).toBe(1);
+    expect(await retitle('ana', 'third', 0)).toBe('optimisticLock');
+
+    const card = await asUser('ana', () => this.querier.findOneById(InviteCard, 'c1', { $select: { title: true } }));
+    expect(card).toEqual({ title: 'second' });
+  }
+
+  async shouldPopulateARelationHeldToOneOfItsOwn() {
+    await asSystem(async () => {
+      await this.querier.insertMany(InviteClub, [{ id: 'chess' }, { id: 'chef' }]);
+      await this.querier.insertMany(InviteMember, [
+        { id: 'm1', clubId: 'chess', userId: 'ana' },
+        { id: 'm2', clubId: 'chef', userId: 'eve' },
+      ]);
+    });
+
+    const members = await asUser('ana', () =>
+      this.querier.findMany(InviteMember, {
+        $select: { id: true },
+        $populate: { club: { $where: { members: { userId: 'ana' } }, $required: true } },
+      }),
+    );
+
+    expect(members.map(({ club }) => club?.id)).toEqual(['chess']);
   }
 
   async shouldInsertARowItsPolicyCheckHolds() {

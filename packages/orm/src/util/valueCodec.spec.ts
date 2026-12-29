@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { defineEntity, f, getMeta } from '../entity/index.js';
 import { readWireData, readWireQuery, writeWireData } from '../http/wireRow.js';
 import { mintCursor, readCursor } from '../querier/cursor.js';
-import { SqliteDialect } from '../sqlite/sqliteDialect.js';
 import { sql } from './sql.js';
 import { UqlUsageError } from './uqlError.js';
 import { resolveCodec } from './valueCodec.js';
@@ -150,14 +149,5 @@ describe('a value type in a cursor', () => {
     const keys = [{ key: 'day' as const, nullable: false }];
     const cursor = mintCursor(meta, 'fp', keys, { id: 1, day: PlainDate.from('2026-12-12'), price: new Money('1') });
     expect(readCursor(meta, 'fp', keys, cursor)).toEqual([new Date('2026-12-12T00:00:00.000Z')]);
-  });
-});
-
-describe('a value type in a star projection', () => {
-  it('carries the codec in the decoders a `*` reads its columns by', () => {
-    const dialect = new SqliteDialect();
-    const [term] = dialect.selectTerms(dialect.createContext(), VtWire, []);
-    const day = term?.decodes?.find(([key]) => key === 'day');
-    expect(day?.[1]('2026-12-12')).toEqual(PlainDate.from('2026-12-12'));
   });
 });

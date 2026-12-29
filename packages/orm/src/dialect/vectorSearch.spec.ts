@@ -767,3 +767,26 @@ describe('libSQL vector index search', () => {
     expect(find(new SqliteDialect(), HnswItem, rank).sql).not.toContain('vector_top_k');
   });
 });
+
+it('should bind each ordering its own values where the vector, asked for last, ranks first', () => {
+  @Entity({ filters: { live: { where: { state: 'live' }, default: true } } })
+  class RankedKid {
+    @Field(f.number().autoIncrement()) id?: number;
+    @Field(f.string()) state!: string;
+    @Field(f.references(() => RankedParent)) parentId!: number;
+    @ManyToOne(() => RankedParent, { references: (kid) => kid.parentId }) parent?: RankedParent;
+  }
+  @Entity()
+  class RankedParent {
+    @Field(f.number().autoIncrement()) id?: number;
+    @Field(f.vector(2)) vec!: number[];
+    @OneToMany(() => RankedKid, { mappedBy: (kid) => kid.parent }) kids?: RankedKid[];
+  }
+  const dialect = new MariaDialect();
+  const ctx = dialect.createContext();
+  dialect.find(ctx, RankedParent, { $select: { id: true }, $sort: { kids: { $count: 1 }, vec: { $vector: [1, 2] } } });
+
+  expect(ctx.sql).toMatch(/ORDER BY VEC_DISTANCE\w*\(.*\(SELECT COUNT/);
+  expect(ctx.values.at(-1)).toBe('live');
+  expect(ctx.values).toHaveLength(2);
+});

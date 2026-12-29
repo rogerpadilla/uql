@@ -1,6 +1,6 @@
-import { readsPastPolicies } from '../context/context.js';
+import { otherRows, readsPastPolicies } from '../context/context.js';
 import { getMeta } from '../entity/index.js';
-import { assertOwnRows, readsRelations } from '../entity/metadata/lookup.js';
+import { assertOwnRows, fieldOf, findRelation } from '../entity/metadata/lookup.js';
 import type {
   DialectFeatures,
   DialectName,
@@ -16,15 +16,17 @@ import type {
   AbstractType,
   ContextRef,
 } from '../type/index.js';
-import { ENGINE_NAMES, type EngineName, parseQueryLock } from '../type/index.js';
+import { ENGINE_NAMES, type EngineName, PAST_POLICIES, parseQueryLock, SETTLED } from '../type/index.js';
 import { applyFilters } from '../util/dialect.util.js';
 import { mergeFilters } from '../util/filters.util.js';
 import { definedEntries, entityName } from '../util/index.js';
-import { enforcementOf, type PolicyEnforcement } from '../util/policy.util.js';
-import { assertNoUndefined, assertWhere } from '../util/query.util.js';
+import { conjunctParts, enforcementOf, type PolicyEnforcement } from '../util/policy.util.js';
+import { assertScopeEnds, readBack, type ScopeOf } from '../util/policyGraph.util.js';
+import { assertNoUndefined, assertWhere, whereAnd } from '../util/query.util.js';
 import { qualifyName } from '../util/sql.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { OWNED_PREFIX } from './aliases.js';
+import { readsRelations } from './whereReads.js';
 
 /**
  * Options for initializing a dialect.
@@ -137,11 +139,9 @@ export abstract class AbstractDialect {
   /**
    * Resolve the column/field name for a property, applying naming strategy if necessary.
    */
-  resolveColumnName(key: string, field: FieldOptions | undefined): string {
-    if (!field || field.name !== key || !this.namingStrategy) {
-      return field?.name ?? key;
-    }
-    return this.namingStrategy.columnName(field.name);
+  resolveColumnName(key: string, field: FieldOptions): string {
+    const { name = key } = field;
+    return name === key && this.namingStrategy ? this.namingStrategy.columnName(key) : name;
   }
 
   /**
@@ -150,7 +150,7 @@ export abstract class AbstractDialect {
    * primary key to `_id`.
    */
   columnOf<E>(meta: EntityMeta<E>, key: string): string {
-    return this.resolveColumnName(key, meta.fields[key]);
+    return this.resolveColumnName(key, fieldOf(meta, key));
   }
 
   /**
@@ -170,7 +170,7 @@ export abstract class AbstractDialect {
     ) {
       throw new UqlUsageError(`$project '${alias}' collides with a field of '${entityName(meta)}'`);
     }
-    if (alias in meta.relations) {
+    if (findRelation(meta, alias)) {
       throw new UqlUsageError(`$project '${alias}' collides with a relation of '${entityName(meta)}'`);
     }
   }
@@ -214,22 +214,57 @@ export abstract class AbstractDialect {
     return scoped;
   }
 
-  /**
-   * Whether a statement's `$where`, its filters and policies merged in as {@link scopedWhere} merges them, reads a
-   * relation at any depth: filters by one, or by a relation aggregate. What cannot host that read - a MongoDB filter,
-   * a write without {@link DialectFeatures.correlatedWrites} - has the rows it names read first.
-   */
+  /** Whether a statement's `$where`, its filters and policies merged in, reads a relation at any depth, an aggregate's included. */
   constrainsRelations<E>(entity: AbstractType<E>, where: QueryWhere<E> | undefined, opts?: StatementOptions): boolean {
     const meta = getMeta(entity);
     return readsRelations(meta, this.scoped(meta, where ?? {}, opts));
   }
 
   /**
-   * `where` with the filters merged in, and the policies too where the querier is who holds them and the statement is
-   * not built past them (`pastPolicies`): the one place a scope decides whether its policies hold it.
+   * Whether an update or a delete can carry its `$where`, scope included, in its own statement, which
+   * {@link DialectFeatures.correlatedWrites} says of one reading a relation. Else its rows are read first.
+   */
+  hostsWriteFilter<E>(entity: AbstractType<E>, where: QueryWhere<E> | undefined, opts?: StatementOptions): boolean {
+    const meta = getMeta(entity);
+    return this.hostsInWrite(meta, this.scoped(meta, where ?? {}, opts));
+  }
+
+  private hostsInWrite<E>(meta: EntityMeta<E>, where: QueryWhere<E>): boolean {
+    const { correlatedWrites } = this.features;
+    return (
+      correlatedWrites === true ||
+      !readsRelations(meta, where) ||
+      (correlatedWrites === 'otherTables' && !readBack(meta, where, this.scopeOf).any)
+    );
+  }
+
+  /** The scope a relation's rows are held to, as {@link scoped} adds it. */
+  private readonly scopeOf: ScopeOf = (meta) => [this.withScope(meta, {}, undefined)];
+
+  /**
+   * `where` as its scope holds it: the one place that decides. A relation read to check a write finds none of the rows
+   * written ({@link otherRows}), and a write naming rows a read of its scope just found drops what it cannot carry.
    */
   private scoped<E>(meta: EntityMeta<E>, where: QueryWhere<E>, opts: StatementOptions | undefined): QueryWhere<E> {
-    const held = this.policies.scopes && !readsPastPolicies();
-    return held ? applyFilters(meta, where, opts) : mergeFilters(meta, where, opts);
+    if (opts?.[PAST_POLICIES]) {
+      return mergeFilters(meta, where, opts);
+    }
+    assertScopeEnds(meta, this.scopeOf);
+    const held = this.withScope(meta, where, opts);
+    if (opts?.[SETTLED] && !this.hostsInWrite(meta, held)) {
+      return whereAnd(
+        undefined,
+        conjunctParts(held).filter((part) => this.hostsInWrite(meta, part)),
+      );
+    }
+    const others = otherRows(meta);
+    return others ? whereAnd(held, [others]) : held;
+  }
+
+  /** `where` with the filters merged in, and the policies too where the querier holds them in this flow. */
+  private withScope<E>(meta: EntityMeta<E>, where: QueryWhere<E>, opts: StatementOptions | undefined): QueryWhere<E> {
+    return this.policies.scopes && !readsPastPolicies()
+      ? applyFilters(meta, where, opts)
+      : mergeFilters(meta, where, opts);
   }
 }

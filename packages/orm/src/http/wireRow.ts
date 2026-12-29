@@ -6,6 +6,7 @@ import { columnFamily, subqueryAggregateOf } from '../util/field.util.js';
 import { cachedIn, definedEntries, isPlainObject } from '../util/object.util.js';
 import type { FieldCodec } from '../util/valueCodec.js';
 import { parseBigInt } from '../util/wideNumber.js';
+import { unreadableFields } from '../util/wire.util.js';
 import type { WireAnswer } from './wireCall.js';
 
 type Convert = (value: unknown) => unknown;
@@ -14,6 +15,8 @@ type Convert = (value: unknown) => unknown;
 type Plan = {
   readonly fields: ReadonlyMap<string, Convert>;
   readonly relations: ReadonlyMap<string, EntityMeta<object>>;
+  /** The fields a client may not read, dropped from a row sent: a join or a to-many reads its keys, hidden or not. */
+  readonly hidden: readonly string[];
 };
 
 /** How a field converts one way, by the field it reads as and its value type, `undefined` where JSON carries it as it is. */
@@ -80,13 +83,13 @@ export function readWireQuery<E, Q extends RelationClauses>(meta: EntityMeta<E>,
 type RelationClauses = { readonly $where?: unknown; readonly $populate?: object; readonly $count?: object };
 
 /** One way across JSON: how a field converts, and each entity's plan, worked out once. */
-type Way = { readonly field: FieldConvert; readonly plans: WeakMap<object, Plan> };
+type Way = { readonly field: FieldConvert; readonly hides: boolean; readonly plans: WeakMap<object, Plan> };
 
-const SENDING: Way = { field: sent, plans: new WeakMap() };
-const RECEIVING: Way = { field: received, plans: new WeakMap() };
+const SENDING: Way = { field: sent, hides: true, plans: new WeakMap() };
+const RECEIVING: Way = { field: received, hides: false, plans: new WeakMap() };
 
 function planIn<E>(way: Way, meta: EntityMeta<E>): Plan {
-  return cachedIn(way.plans, meta, () => planOf(meta, way.field));
+  return cachedIn(way.plans, meta, () => planOf(meta, way));
 }
 
 function across<E>(meta: EntityMeta<E>, data: unknown, answers: WireAnswer, way: Way): unknown {
@@ -115,13 +118,14 @@ function across<E>(meta: EntityMeta<E>, data: unknown, answers: WireAnswer, way:
       const sole = meta.ids.length === 1 ? planIn(way, meta).fields.get(idKey) : undefined;
       // A composite key is a row of its columns; a sole one its value.
       const id = (key: unknown) =>
-        isPlainObject(key) ? convert(meta, key, way) : sole && key != null ? sole(key) : key;
+        isPlainObject(key) ? convert(meta, key, way, true) : sole && key != null ? sole(key) : key;
       return Array.isArray(data) ? data.map(id) : id(data);
     }
   }
 }
 
-function convert<E>(meta: EntityMeta<E>, rows: unknown, way: Way): unknown {
+/** `keyed` for a key an insert answers, whose every column names the row it wrote. */
+function convert<E>(meta: EntityMeta<E>, rows: unknown, way: Way, keyed = false): unknown {
   if (Array.isArray(rows)) {
     const converted = rows.map((row) => convert(meta, row, way));
     return converted.every((row, index) => row === rows[index]) ? rows : converted;
@@ -130,9 +134,13 @@ function convert<E>(meta: EntityMeta<E>, rows: unknown, way: Way): unknown {
     return rows;
   }
   const plan = planIn(way, meta);
-  let row: Record<string, unknown> | undefined;
+  // Built of what stays: deleting a key leaves an object slow to serialize.
+  let row =
+    !keyed && plan.hidden.some((key) => key in rows)
+      ? Object.fromEntries(Object.entries(rows).filter(([key]) => !plan.hidden.includes(key)))
+      : undefined;
   for (const [key, to] of plan.fields) {
-    const value = rows[key];
+    const value = (row ?? rows)[key];
     if (value != null) {
       row ??= { ...rows };
       // An update's operator, `{ $inc: 1 }`, holds the values it applies.
@@ -151,13 +159,14 @@ function convert<E>(meta: EntityMeta<E>, rows: unknown, way: Way): unknown {
   return row ?? rows;
 }
 
-function planOf<E>(meta: EntityMeta<E>, convertField: FieldConvert): Plan {
+function planOf<E>(meta: EntityMeta<E>, way: Way): Plan {
   return {
+    hidden: way.hides ? unreadableFields(meta) : [],
     fields: new Map(
       definedEntries(meta.fields).flatMap(([key, field]): [string, Convert][] => {
         const spec = subqueryAggregateOf(field);
         const source = spec ? aggregatedFieldOf(meta, spec)?.field : field;
-        const to = source && convertField(source, fieldCodecOf(meta, field));
+        const to = source && way.field(source, fieldCodecOf(meta, field));
         return to ? [[key, to]] : [];
       }),
     ),

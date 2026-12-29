@@ -72,6 +72,13 @@ describe('aggregateTriggers', () => {
     );
   });
 
+  it("should keep a filter's $or from counting a row under a parent it left", () => {
+    const statements = keeping(new MySqlDialect(), Book).flatMap((trigger) => trigger.statements);
+    expect(statements.join('\n')).toMatch(
+      /CASE WHEN `Shelf`\.`id` = NEW\.`shelfId` AND \(NEW\.`lent` = 1 OR NEW\.`title` IS NULL\) THEN/,
+    );
+  });
+
   it('should fill the column from the rows already there as the insert trigger installs', () => {
     const [insert] = keeping(new PostgresDialect(), Book);
     expect(insert?.statements[2]).toBe(

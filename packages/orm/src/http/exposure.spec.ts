@@ -4,6 +4,7 @@ import { Item, User } from '../test/index.js';
 import type { EntityAccess, Type, Wire } from '../type/index.js';
 import { sql } from '../util/index.js';
 import { assertExposed, exposedQuery, hideUnreadable, serve, type ServedEntities } from './exposure.js';
+import type { ApiOp } from './wireCall.js';
 
 const servedOf = (...entities: Type<object>[]): ServedEntities =>
   new Map(entities.map((entity) => [entity, undefined]));
@@ -312,6 +313,39 @@ describe('exposedQuery', () => {
     expect(() => exposedQuery(member, 'findMany', { $sort: { password: 1 } }, undefined, served)).toThrow(
       "'password' cannot be read through this API",
     );
+  });
+});
+
+describe('what a write takes along', () => {
+  it('should hold a one-to-one an update replaces to deleting the row it held', () => {
+    const Card = defineEntity({
+      name: 'WiredCard',
+      wire: ['read', 'insert', 'update'],
+      fields: { id: f.number().autoIncrement(), holderId: f.number().nullable() },
+    }).relations((rel) => ({ holder: () => rel.oneToOne(Holder, { references: (card) => card.holderId }) }));
+    const Holder = defineEntity({ name: 'WiredHolder', fields: { id: f.number().autoIncrement() } }).relations(
+      (rel) => ({
+        card: () => rel.oneToOne(Card, { mappedBy: (card) => card.holder, cascade: true }),
+      }),
+    );
+    const holders = servedOf(Holder, Card);
+    const send = (op: ApiOp, payload: object) => () => assertExposed(getMeta(Holder), op, {}, payload, holders);
+
+    expect(send('updateMany', { card: null })).toThrow("'WiredCard' cannot be deleted through this API");
+    expect(send('insertOne', { card: {} })).not.toThrow();
+  });
+});
+
+describe('a key no member has', () => {
+  it('should be refused in a query, naming its place, and left to the querier to drop in a row', () => {
+    const find = () => assertExposed(member, 'findMany', { $where: { $or: [{ pass_word: 'a' }] } }, undefined, served);
+    expect(find).toThrow(
+      expect.objectContaining({
+        message: "'WiredMember' has no member 'pass_word'",
+        path: ['query', '$where', '$or', 0, 'pass_word'],
+      }),
+    );
+    expect(() => assertExposed(member, 'insertOne', {}, { pass_word: 'a' }, served)).not.toThrow();
   });
 });
 

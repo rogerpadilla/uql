@@ -1,4 +1,3 @@
-import { type RelationRows, relationTermKey, type SelectTerm } from '../dialect/abstractSqlDialect.js';
 import { type JsonAccessMode, jsonPath, type JsonSlot } from '../dialect/jsonSql.js';
 import {
   MYSQL_FEATURES,
@@ -6,6 +5,7 @@ import {
   MYSQL_SQL_VALUES,
   MysqlLikeSqlDialect,
 } from '../dialect/mysqlLikeSqlDialect.js';
+import { type RelationRows, relationTermKey, type SelectTerm } from '../dialect/readSqlDialect.js';
 import { getMeta } from '../entity/index.js';
 import type {
   FieldOptions,
@@ -32,6 +32,7 @@ export class MariaDialect extends MysqlLikeSqlDialect {
    */
   override readonly features: SqlDialectFeatures = {
     ...MYSQL_FEATURES,
+    correlatedWrites: true,
     reportsWrites: ['insert', 'delete', 'upsert'],
     vectorSupportsLength: true,
     vectorBytes: true,

@@ -335,6 +335,18 @@ describe('Dual API Pattern: $entity field support', () => {
       );
     });
 
+    it('should keep a condition on the soft-delete field, restoring no other row', async () => {
+      const updateSpy = vi.spyOn(querier, 'internalUpdateMany').mockResolvedValue(1);
+      await querier.restoreMany(MeasureUnitCategory, { $where: { deletedAt: 5 } });
+      const $where = { deletedAt: 5, $and: [{ deletedAt: { $ne: null } }] };
+      expect(updateSpy).toHaveBeenCalledWith(
+        MeasureUnitCategory,
+        expect.objectContaining({ $where }),
+        expect.objectContaining({ deletedAt: null }),
+        { filters: { softDelete: false }, access: 'update' },
+      );
+    });
+
     it('should restore one row through restoreMany', async () => {
       const updateSpy = vi.spyOn(querier, 'internalUpdateMany').mockResolvedValue(1);
       await querier.restoreOneById(MeasureUnitCategory, '7');

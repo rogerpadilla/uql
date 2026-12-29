@@ -1,4 +1,5 @@
 import { getMeta } from '../entity/metadata/definition.js';
+import { findField } from '../entity/metadata/lookup.js';
 import {
   ColumnRef,
   type EntityMeta,
@@ -337,7 +338,6 @@ export function columnRef(entity: EntitySource<unknown> | undefined, key: string
   );
 }
 
-/** The entity a ref of `key` reads its column of: its own, or, read off a definition, the entity in scope. */
 /** Refuses a ref of `owner` read off the alias in scope where that alias is another entity's. */
 function assertRendersIn(
   owner: AbstractType<unknown>,
@@ -351,6 +351,7 @@ function assertRendersIn(
   }
 }
 
+/** The entity a ref of `key` reads its column of: its own, or, read off a definition, the entity in scope. */
 export function refOwner(
   entity: AbstractType<unknown> | undefined,
   key: string,
@@ -370,7 +371,7 @@ export function refOwner(
  */
 function renderColumn<E>(meta: EntityMeta<E>, key: string, opts: QuerySqlRenderOptions, qualifier?: Qualifier): void {
   const scope = qualifier ? { ...opts, ...qualifiedBy(qualifier, opts) } : opts;
-  const field = meta.fields[key];
+  const field = findField(meta, key);
   if (field && isInlinedExpression(field)) {
     // A relation aggregate is a subquery correlated to a table in scope, and a trigger's row is not one.
     if (qualifier?.row && subqueryAggregateOf(field)) {

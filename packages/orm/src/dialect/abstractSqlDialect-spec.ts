@@ -23,6 +23,7 @@ import {
 } from '../test/index.js';
 import { SecureCollection, SecureParent } from '../test/secureEntityMock.js';
 import type { Query, QueryContext, QueryLockWait, QueryWhere, AbstractType, UpdatePayload } from '../type/index.js';
+import { OperandSql } from '../type/querySql.js';
 import { sql, refs } from '../util/index.js';
 import type { AbstractSqlDialect } from './abstractSqlDialect.js';
 
@@ -772,25 +773,23 @@ export abstract class AbstractSqlDialectSpec implements Spec {
     expect(res.values).toEqual(['123']);
   }
 
-  /** Keys an entity does not declare, which client JSON can carry: left out of a write, escaped in a read. */
+  /** A key that is no field is refused wherever a query names it, a hidden column's own name included; a row's is dropped. */
   shouldBeSecure() {
     const e = this.dialect.escapeIdChar;
-    let res = this.exec((ctx) =>
-      this.dialect.find(ctx, User, {
-        // @ts-expect-error: not a field of `User`
-        $select: { id: true, something: true },
-        // @ts-expect-error: not a field of `User`
-        $where: { id: '1', something: 1 },
-        // @ts-expect-error: not a field of `User`
-        $sort: { id: 1, something: 1 },
-      }),
+    const refused = "'User' has no field 'something'";
+    const find = (query: object) => () => this.exec((ctx) => this.dialect.find(ctx, User, query));
+    expect(find({ $select: { something: true } })).toThrow(refused);
+    expect(find({ $select: { something: false } })).toThrow(refused);
+    expect(find({ $select: { name: true, company: true } })).toThrow("'User' has no field 'company'");
+    expect(find({ $where: { something: 1 } })).toThrow(refused);
+    expect(find({ $where: { $or: [{ id: '1' }, { something: { $startsWith: 'a' } }] } })).toThrow(refused);
+    expect(find({ $sort: { something: 1 } })).toThrow(refused);
+    expect(find({ $where: { constructor: 1 } })).toThrow("'User' has no field 'constructor'");
+    expect(find({ $populate: { company: true }, $sort: { 'company.name': 1 } })).toThrow(
+      "'User' has no field 'company.name'",
     );
-    expect(res.sql).toBe(
-      `SELECT ${e}id${e} FROM ${e}User${e} WHERE ${e}id${e} = ${this.ph(1)} AND ${e}something${e} = ${this.ph(2)} ORDER BY ${e}id${e}, ${e}something${e}`,
-    );
-    expect(res.values).toEqual(['1', 1]);
 
-    res = this.exec((ctx) =>
+    const res = this.exec((ctx) =>
       // @ts-expect-error: not a field of `User`
       this.dialect.insert(ctx, User, { name: 'Some Name', something: 'anything', createdAt: 1 }),
     );
@@ -800,24 +799,63 @@ export abstract class AbstractSqlDialectSpec implements Spec {
     );
     expect(res.values).toEqual(['Some Name', 1, anyUuid]);
 
-    res = this.exec((ctx) =>
-      this.dialect.update(
-        ctx,
-        User,
-        // @ts-expect-error: not a field of `User`
-        { $where: { something: 'anything' } },
-        { name: 'Some Name', something: 'anything', updatedAt: 1 },
-      ),
+    const $where: object = { something: 'anything' };
+    expect(() => this.exec((ctx) => this.dialect.update(ctx, User, { $where }, { name: 'Some Name' }))).toThrow(
+      refused,
     );
-    expect(res.sql).toBe(
-      `UPDATE ${e}User${e} SET ${e}name${e} = ${this.ph(1)}, ${e}updatedAt${e} = ${this.ph(2)} WHERE ${e}something${e} = ${this.ph(3)}`,
-    );
-    expect(res.values).toEqual(['Some Name', 1, 'anything']);
+    expect(() => this.exec((ctx) => this.dialect.delete(ctx, User, { $where }))).toThrow(refused);
+  }
 
-    // @ts-expect-error: not a field of `User`
-    res = this.exec((ctx) => this.dialect.delete(ctx, User, { $where: { something: 'anything' } }));
-    expect(res.sql).toBe(`DELETE FROM ${e}User${e} WHERE ${e}something${e} = ${this.ph(1)}`);
-    expect(res.values).toEqual(['anything']);
+  /** A driver expands a bound object into SQL, or takes it for named parameters, so none is bound. */
+  shouldRefuseToBindAnObject() {
+    this.expectAnObjectBound();
+  }
+
+  /** What an engine makes of an object sent as a value: refused, but where its driver sends one as JSON. */
+  protected expectAnObjectBound() {
+    const title: object = { id: 1 };
+    const refused = 'cannot bind an object as a value: got one with keys [id]';
+    expect(() =>
+      this.exec((ctx) => this.dialect.find(ctx, User, { $where: { name: { $ne: title as never } } })),
+    ).toThrow(refused);
+    expect(() => this.exec((ctx) => this.dialect.insert(ctx, User, { name: title as never }))).toThrow(refused);
+  }
+
+  /** A name the statement projects is ordered by as it is, being no column. */
+  shouldSortByAProjectedAlias() {
+    const e = this.dialect.escapeIdChar;
+    const $sort: object = { hotness: -1 };
+    const { sql: statement } = this.exec((ctx) =>
+      this.dialect.find(ctx, User, { $select: [sql`LOG10(3)`.as('hotness')], $sort }),
+    );
+    expect(statement).toMatch(new RegExp(`ORDER BY .*\\${e}hotness\\${e} DESC`));
+  }
+
+  /** An empty condition is none, negated or not. */
+  shouldRenderNothingForAnEmptyNegation() {
+    const e = this.dialect.escapeIdChar;
+    const { sql: statement } = this.exec((ctx) =>
+      this.dialect.find(ctx, User, { $select: { id: true }, $where: { id: { $not: {} } } }),
+    );
+    expect(statement).toBe(`SELECT ${e}id${e} FROM ${e}User${e}`);
+  }
+
+  /** Terms uql joins by `AND` go unbracketed beside others, but not under a negation, which would take the first alone. */
+  shouldBracketOwnTermsUnderANegation() {
+    const terms = new OperandSql(() => 'a = 1 AND b = 2');
+    const { sql: statement } = this.exec((ctx) =>
+      this.dialect.find(ctx, User, { $select: { id: true }, $where: { $not: [terms] } }),
+    );
+    expect(statement).toContain('NOT (a = 1 AND b = 2)');
+  }
+
+  /** SQL a caller wrote is bracketed beside other terms, so an `OR` in it cannot reach past them. */
+  shouldBracketRawSqlBesideOtherTerms() {
+    const e = this.dialect.escapeIdChar;
+    const { sql: statement } = this.exec((ctx) =>
+      this.dialect.find(ctx, User, { $select: { id: true }, $where: { id: '1', $and: [sql`a = 1 OR a = 2`] } }),
+    );
+    expect(statement).toBe(`SELECT ${e}id${e} FROM ${e}User${e} WHERE ${e}id${e} = ${this.ph(1)} AND (a = 1 OR a = 2)`);
   }
 
   shouldFind$and() {
@@ -1205,7 +1243,7 @@ export abstract class AbstractSqlDialectSpec implements Spec {
           $where: { 'name.first': 'some' },
         }),
       ),
-    ).toThrow('path name.first does not exist in User');
+    ).toThrow("'User' has no field 'name.first'");
   }
 
   /** A relevance ranks the rows the search reads, which are the queried entity's, never a joined one's. */
@@ -1255,7 +1293,7 @@ export abstract class AbstractSqlDialectSpec implements Spec {
           $where: { 'nope.first': 'some' },
         }),
       ),
-    ).toThrow('path nope.first does not exist in User');
+    ).toThrow("'User' has no field 'nope.first'");
   }
 
   /**
@@ -1417,7 +1455,7 @@ export abstract class AbstractSqlDialectSpec implements Spec {
     let res = this.exec((ctx) =>
       this.dialect.find(ctx, User, {
         $select: { id: true, name: true },
-        $populate: { profile: { $select: { id: true, picture: true } } },
+        $populate: { profile: { $select: { pk: true, picture: true } } },
       }),
     );
     expect(res.sql).toBe(
@@ -1445,25 +1483,14 @@ export abstract class AbstractSqlDialectSpec implements Spec {
     expect(excluded).not.toContain(' JOIN ');
   }
 
-  /** A relation excluding every field reads every one, as `*` does for the statement's own rows. */
-  shouldReadEveryFieldOfARelationExcludingAll() {
-    const e = this.dialect.escapeIdChar;
-    const { sql: statement } = this.exec((ctx) =>
-      this.dialect.find(ctx, Item, { $select: { id: true }, $populate: { tags: { $select: EVERY_TAG_FIELD } } }),
-    );
-
-    expect(statement).toContain(`${e}tags${e}.${e}name${e}`);
-  }
-
-  /** Reading every field, such a relation deduplicates on each, so it sorts by any. */
-  shouldSortADistinctRelationExcludingAll() {
-    const e = this.dialect.escapeIdChar;
-    const tags = { $select: EVERY_TAG_FIELD, $distinct: true, $sort: { name: 1 } } as const;
-    const { sql: statement } = this.exec((ctx) =>
-      this.dialect.find(ctx, Item, { $select: { id: true }, $populate: { tags } }),
-    );
-
-    expect(statement).toContain(`${e}tags${e}.${e}name${e}`);
+  /** A read left no field is refused, a relation's too: reading every one instead answers what the caller left out. */
+  shouldRefuseASelectLeavingNoField() {
+    const refused = "a read of 'Tag' is left no field: name one in $select";
+    expect(() => this.exec((ctx) => this.dialect.find(ctx, Tag, { $select: EVERY_TAG_FIELD }))).toThrow(refused);
+    expect(() => this.exec((ctx) => this.dialect.find(ctx, Tag, { $select: [] }))).toThrow(refused);
+    expect(() =>
+      this.exec((ctx) => this.dialect.find(ctx, Item, { $populate: { tags: { $select: EVERY_TAG_FIELD } } })),
+    ).toThrow(refused);
   }
 
   /** A raw projection reaches a populated relation qualified by its alias, as it reaches a read of its own. */
@@ -1569,7 +1596,6 @@ export abstract class AbstractSqlDialectSpec implements Spec {
     );
   }
 
-  /** Same shape as above, but with no ambient context: the security filter must fail closed. */
   /** A joined to-one whose policy reads a key the context lacks joins no row, as the database would. */
   shouldJoinNoRowForAPopulateWhoseContextIsMissing() {
     const { sql: statement } = this.exec((ctx) =>
@@ -1694,7 +1720,6 @@ export abstract class AbstractSqlDialectSpec implements Spec {
     expect(values).toEqual([3]);
   }
 
-  /** A `$size` count over a secured target with no ambient context must fail closed. */
   /** A `$size` count over children whose policy reads a key the context lacks counts none of them. */
   shouldCountNoRowForASizeWhoseContextIsMissing() {
     const { sql: statement } = this.exec((ctx) =>
@@ -2378,7 +2403,7 @@ export abstract class AbstractSqlDialectSpec implements Spec {
       }),
     );
     expect(res.sql).toBe(
-      `SELECT ${e}creatorId${e} FROM ${e}Item${e} WHERE ${e}companyId${e} = ${this.ph(1)} AND SUM(salePrice) > 500`,
+      `SELECT ${e}creatorId${e} FROM ${e}Item${e} WHERE ${e}companyId${e} = ${this.ph(1)} AND (SUM(salePrice) > 500)`,
     );
     expect(res.values).toEqual(['1']);
 
@@ -2389,20 +2414,9 @@ export abstract class AbstractSqlDialectSpec implements Spec {
       }),
     );
     expect(res.sql).toBe(
-      `SELECT ${e}id${e} FROM ${e}Item${e} WHERE ${e}companyId${e} = ${this.ph(1)} OR ${e}id${e} = ${this.ph(2)} OR SUM(salePrice) > 500`,
+      `SELECT ${e}id${e} FROM ${e}Item${e} WHERE ${e}companyId${e} = ${this.ph(1)} OR ${e}id${e} = ${this.ph(2)} OR (SUM(salePrice) > 500)`,
     );
     expect(res.values).toEqual(['1', '5']);
-
-    res = this.exec((ctx) =>
-      this.dialect.find(ctx, Item, {
-        $select: { id: true },
-        $where: { $or: [{ id: '1' }, sql`SUM(salePrice) > 500`] },
-      }),
-    );
-    expect(res.sql).toBe(
-      `SELECT ${e}id${e} FROM ${e}Item${e} WHERE ${e}id${e} = ${this.ph(1)} OR SUM(salePrice) > 500`,
-    );
-    expect(res.values).toEqual(['1']);
 
     res = this.exec((ctx) =>
       this.dialect.find(ctx, Item, {
@@ -2411,7 +2425,7 @@ export abstract class AbstractSqlDialectSpec implements Spec {
       }),
     );
     expect(res.sql).toBe(
-      `SELECT ${e}id${e} FROM ${e}Item${e} WHERE SUM(salePrice) > 500 OR ${e}id${e} = ${this.ph(1)} OR ${e}companyId${e} = ${this.ph(2)}`,
+      `SELECT ${e}id${e} FROM ${e}Item${e} WHERE (SUM(salePrice) > 500) OR ${e}id${e} = ${this.ph(1)} OR ${e}companyId${e} = ${this.ph(2)}`,
     );
     expect(res.values).toEqual(['1', '1']);
 
@@ -2422,8 +2436,11 @@ export abstract class AbstractSqlDialectSpec implements Spec {
       }),
     );
     expect(res.sql).toBe(`SELECT ${e}id${e} FROM ${e}Item${e} WHERE SUM(salePrice) > 500`);
+  }
 
-    res = this.exec((ctx) =>
+  shouldFind$inUnder$or() {
+    const e = this.dialect.escapeIdChar;
+    const res = this.exec((ctx) =>
       this.dialect.find(ctx, Item, {
         $select: { creatorId: true },
         $where: { $or: [{ id: { $in: ['1', '2'] } }, { code: 'abc' }] },

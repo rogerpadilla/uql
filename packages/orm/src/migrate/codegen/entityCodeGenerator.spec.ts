@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SchemaAST } from '../../schema/schemaAST.js';
 import { SqlExpression } from '../../schema/sqlExpression.js';
-import type { RelationshipNode } from '../../schema/types.js';
+import type { RelationshipNode, TableNode } from '../../schema/types.js';
 import { assertDefined, columnsOf, mockGeneratedSchema, mockTableNode } from '../../test/index.js';
 import { EntityCodeGenerator } from './entityCodeGenerator.js';
 
@@ -20,6 +20,108 @@ describe('EntityCodeGenerator', () => {
       'User.ts': checkedIn('User.ts'),
       'Post.ts': checkedIn('Post.ts'),
       'Region.ts': checkedIn('Region.ts'),
+    });
+  });
+
+  describe('names the database holds', () => {
+    const hostile = `a;static{globalThis.pwned=1}b`;
+    /** A table of integer columns, its first the key. */
+    const tableOf = (name: string, ...columns: string[]) =>
+      mockTableNode(
+        name,
+        columns.map((column, at) => ({ name: column, type: { category: 'integer' }, isPrimaryKey: at === 0 })),
+      );
+    const indexed = (table: TableNode, name: string, ...columns: string[]) => {
+      table.indexes.push({ name, table, unique: false, entries: columns.map((column) => ({ column })) });
+      return table;
+    };
+    const generate = (...tables: TableNode[]) => {
+      const ast = new SchemaAST();
+      tables.forEach((table) => ast.addTable(table));
+      return new EntityCodeGenerator(ast).generateAll();
+    };
+
+    it('should quote a column no property can be named after, running none of it', () => {
+      const [entity] = generate(tableOf('users', hostile, `${hostile}2`));
+      expect(entity?.code).toContain(`  ${JSON.stringify(hostile)}!: number;`);
+      expect(entity?.code).toContain(`  ${JSON.stringify(`${hostile}2`)}?: number | null;`);
+    });
+
+    it('should name a class and its file by an identifier alone, its table quoted', () => {
+      const name = "../../x'{}y";
+      const [plain] = generate(tableOf(name, 'id'));
+      expect(plain?.fileName).toBe('xy.ts');
+      expect(plain?.code).toContain("@Entity({ name: '../../x\\'{}y' })");
+      expect(plain?.code).toContain('export class xy {');
+
+      const [withIndex] = generate(indexed(tableOf(name, 'a', 'b'), 'ab', 'a', 'b'));
+      expect(withIndex?.code).toContain("  name: '../../x\\'{}y',\n");
+    });
+
+    it('should not let a name end the comment it is written in', () => {
+      expect(generate(tableOf('users', 'id*/evil()/*'))[0]?.code).toContain('* Column: id*\\/evil()/* (INTEGER)');
+    });
+
+    it('should write a name holding a line break as one', () => {
+      expect(generate(tableOf('a\r\nb', 'id'))[0]?.code).toContain("@Entity({ name: 'a\\r\\nb' })");
+    });
+
+    it.each([
+      ['classes', 'Class', '(classRow, index) => [ index([classRow.a, classRow.b]'],
+      ['indices', 'Indice', '(indice, index) =>'],
+      ['entities', 'Entity2', '(entity2, index) =>'],
+      ['dates', 'Date2', '(date2, index) =>'],
+    ])('should call nothing by a word its file has taken: %s', (name, className, source) => {
+      const [entity] = generate(indexed(tableOf(name, 'a', 'b'), 'ab', 'a', 'b'));
+      expect(entity?.className).toBe(className);
+      expect(entity?.code.replace(/\s+/g, ' ')).toContain(source);
+    });
+
+    it('should name each column apart, and none the constructor', () => {
+      const [entity] = generate(tableOf('people', 'user_name', 'userName', 'constructor', '---'));
+      expect([...entity!.code.matchAll(/^ {2}(\S+)[?!]: number/gm)].map(([, name]) => name)).toEqual([
+        'userName',
+        'userName2',
+        'constructor2',
+        'unnamed',
+      ]);
+      expect(entity?.code).toContain(".name('constructor')");
+    });
+
+    it('should name an index column the role cannot see as it names any other', () => {
+      const ast = new SchemaAST();
+      const table = mockTableNode('users', [{ name: 'id', type: { category: 'integer' }, isPrimaryKey: true }]);
+      table.indexes.push({ name: 'by', table, unique: false, entries: [{ column: 'id' }, { column: 'org_id' }] });
+      ast.addTable(table);
+      expect(new EntityCodeGenerator(ast).generateAll()[0]?.code).toContain('index([user.id, user.orgId]');
+    });
+
+    it('should call a member by the name it settled on wherever another names it', () => {
+      const ast = new SchemaAST();
+      const users = tableOf('users', 'user_id', 'userId', 'posts');
+      const posts = indexed(tableOf('posts', 'id', 'author', 'author_id'), 'by', 'id', 'author_id');
+      ast.addTable(users);
+      ast.addTable(posts);
+      ast.addRelationship({
+        name: 'fk',
+        type: 'ManyToOne',
+        from: { table: posts, columns: columnsOf(posts, 'author_id') },
+        to: { table: users, columns: columnsOf(users, 'user_id') },
+      });
+      const code = (table: string) => new EntityCodeGenerator(ast).generateForTable(table)?.code.replace(/\s+/g, ' ');
+
+      expect(code('users')).toContain("[idKey]?: 'userId';");
+      expect(code('users')).toContain('userId2?: number');
+      expect(code('users')).toContain('@OneToMany(() => Post, { mappedBy: (post) => post.author2 }) posts2?: Post[]');
+      expect(code('posts')).toContain('references: (post) => post.authorId }) author2?: User');
+      expect(code('posts')).toContain("index([post.id, post.authorId], 'by')");
+    });
+
+    it.each([
+      ['by more than case, each being a file', ['user_role', 'userrole'], ['UserRole.ts', 'Userrole2.ts']],
+      ['where they share a name', ['user', 'users'], ['User.ts', 'User2.ts']],
+    ])('should name two classes apart %s', (_, names, files) => {
+      expect(generate(...names.map((name) => tableOf(name, 'id'))).map((it) => it.fileName)).toEqual(files);
     });
   });
 

@@ -1048,12 +1048,10 @@ export type EntityMeta<E> = {
   readOnly?: true;
   /** The query a view is, where it is one: see {@link ViewMeta}. */
   view?: ViewMeta;
-  fields: {
-    [K in FieldKey<E>]?: FieldMeta;
-  } & { [key: string]: FieldMeta | undefined };
-  relations: {
-    [K in RelationKey<E>]?: RelationMeta;
-  } & { [key: string]: RelationMeta | undefined };
+  /** Read by a key of `E`, and by no other string: a key of a query is read by `lookup.ts`. The map has no prototype. */
+  fields: { [K in FieldKey<E>]?: FieldMeta };
+  /** Read as `fields` is. */
+  relations: { [K in RelationKey<E>]?: RelationMeta };
   /** The indexes `@Entity({ indexes })` or `defineEntity`'s `.indexes()` declare. */
   indexes?: EntityIndexMeta<E>[];
   /** `CHECK` constraints, compiled when the schema is built. */

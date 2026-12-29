@@ -4,9 +4,10 @@ import { SnakeCaseNamingStrategy } from '../namingStrategy/index.js';
 import { Company, Item, ItemAdjustment, MeasureUnitCategory, Tax, User, VectorItem } from '../test/index.js';
 import type { QueryContext, SqlDialectFeatures, SqlDialectName } from '../type/index.js';
 import { aliasOf, memberRefs, sql, refs, tableOf } from '../util/index.js';
-import { AbstractSqlDialect, type RelationRows } from './abstractSqlDialect.js';
+import { AbstractSqlDialect } from './abstractSqlDialect.js';
 import { DECODERS } from './hydrateColumn.js';
 import { MYSQL_FEATURES } from './mysqlLikeSqlDialect.js';
+import { type RelationRows } from './readSqlDialect.js';
 
 class TestSqlDialect extends AbstractSqlDialect {
   override readonly dialectName: SqlDialectName = 'mysql';
@@ -128,20 +129,26 @@ describe('AbstractSqlDialect', () => {
     return ctx.sql;
   };
 
-  it('should select nothing for an empty select list', () => {
-    expect(dialect.selectTerms(dialect.createContext(), User, [])).toMatchObject([{ sql: '*', bare: true }]);
+  it('should bind a date and bytes, and refuse any other object, whatever its class', () => {
+    class Point {}
+    const bytes = new Uint8Array([1]);
+    const at = new Date(0);
+    expect(dialect.normalizeValue(bytes)).toBe(bytes);
+    expect(dialect.normalizeValue(bytes.buffer)).toBe(bytes.buffer);
+    expect(() => dialect.normalizeValue(at)).not.toThrow();
+    expect(() => dialect.normalizeValue(new Point())).toThrow('cannot bind an object as a value: got a Point');
   });
 
   it('should match nothing for an empty $in', () => {
     const ctx = dialect.createContext();
-    dialect.compareFieldOperator(ctx, User, 'id', '$in', []);
-    expect(ctx.sql).toBe('1 = 0');
+    dialect.where(ctx, User, { id: { $in: [] } });
+    expect(ctx.sql).toBe(' WHERE 1 = 0');
   });
 
   it('should match every row for an empty $nin', () => {
     const ctx = dialect.createContext();
-    dialect.compareFieldOperator(ctx, User, 'id', '$nin', []);
-    expect(ctx.sql).toBe('1 = 1');
+    dialect.where(ctx, User, { id: { $nin: [] } });
+    expect(ctx.sql).toBe(' WHERE 1 = 1');
   });
 
   // Every engine spells full-text search differently, so the base dialect has no form to fall back on.
@@ -246,37 +253,6 @@ describe('AbstractSqlDialect', () => {
     expect(ctx.values).toEqual(['[1,2,3]']);
   });
   describe('operators', () => {
-    it('should compare with $between', () => {
-      const ctx = dialect.createContext();
-      dialect.compareFieldOperator(ctx, User, 'createdAt', '$between', [100, 200]);
-      expect(ctx.sql).toBe('`createdAt` BETWEEN ? AND ?');
-      expect(ctx.values).toEqual([100, 200]);
-    });
-
-    it('should compare with $isNull: true', () => {
-      const ctx = dialect.createContext();
-      dialect.compareFieldOperator(ctx, User, 'name', '$isNull', true);
-      expect(ctx.sql).toBe('`name` IS NULL');
-    });
-
-    it('should compare with $isNull: false', () => {
-      const ctx = dialect.createContext();
-      dialect.compareFieldOperator(ctx, User, 'name', '$isNull', false);
-      expect(ctx.sql).toBe('`name` IS NOT NULL');
-    });
-
-    it('should compare with $isNotNull: true', () => {
-      const ctx = dialect.createContext();
-      dialect.compareFieldOperator(ctx, User, 'email', '$isNotNull', true);
-      expect(ctx.sql).toBe('`email` IS NOT NULL');
-    });
-
-    it('should compare with $isNotNull: false', () => {
-      const ctx = dialect.createContext();
-      dialect.compareFieldOperator(ctx, User, 'email', '$isNotNull', false);
-      expect(ctx.sql).toBe('`email` IS NULL');
-    });
-
     it('should build a where clause with $between', () => {
       const ctx = dialect.createContext();
       dialect.where(ctx, User, { createdAt: { $between: [1000, 2000] } });
@@ -306,7 +282,7 @@ describe('AbstractSqlDialect', () => {
         { $or: [{ name: 'a' }, { $not: [{ name: 'b' }] }, sql(({ escapedPrefix }) => `${escapedPrefix}kind IS NULL`)] },
         { clause: false, escapedPrefix: 'NEW.' },
       );
-      expect(ctx.sql).toBe('NEW.`name` = ? OR NOT NEW.`name` = ? OR NEW.kind IS NULL');
+      expect(ctx.sql).toBe('NEW.`name` = ? OR NOT NEW.`name` = ? OR (NEW.kind IS NULL)');
     });
 
     it('should leave a raw string in $and unprefixed', () => {
@@ -322,7 +298,7 @@ describe('AbstractSqlDialect', () => {
       dialect.where(ctx, Company, {
         $or: [sql`kind IS NULL`, sql`kind = '{}'`],
       });
-      expect(ctx.sql).toBe(" WHERE kind IS NULL OR kind = '{}'");
+      expect(ctx.sql).toBe(" WHERE (kind IS NULL) OR (kind = '{}')");
     });
 
     it('should run a raw function in $and', () => {
@@ -339,7 +315,7 @@ describe('AbstractSqlDialect', () => {
         name: 'Acme',
         $and: [sql`kind IS NOT NULL`],
       });
-      expect(ctx.sql).toBe(' WHERE `name` = ? AND kind IS NOT NULL');
+      expect(ctx.sql).toBe(' WHERE `name` = ? AND (kind IS NOT NULL)');
       expect(ctx.values).toEqual(['Acme']);
     });
 
@@ -424,7 +400,7 @@ describe('AbstractSqlDialect', () => {
         name: 'Acme',
         $and: [sql`kind = ${'public'}`],
       });
-      expect(ctx.sql).toBe(' WHERE `name` = ? AND kind = ?');
+      expect(ctx.sql).toBe(' WHERE `name` = ? AND (kind = ?)');
       expect(ctx.values).toEqual(['Acme', 'public']);
     });
 
@@ -630,7 +606,7 @@ describe('AbstractSqlDialect', () => {
           tax: { $select: { id: true }, $where: { name: sql`${tax.name}`, $and: [sql`${tax.name} <> ''`] } },
         },
       });
-      expect(ctx.sql).toContain("`tax`.`name` = `tax`.`name` AND `tax`.`name` <> ''");
+      expect(ctx.sql).toContain("`tax`.`name` = `tax`.`name` AND (`tax`.`name` <> '')");
     });
   });
   describe('JSONB dot-notation', () => {

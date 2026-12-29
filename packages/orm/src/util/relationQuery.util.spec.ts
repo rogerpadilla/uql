@@ -18,9 +18,8 @@ import {
 import { sql } from './sql.js';
 
 /** `/http` parses a populate out of client JSON, so a key the types would refuse can still arrive. */
-it('should pass over a relation populated false and a key that is no relation', () => {
-  // @ts-expect-error: no such relation
-  expect(getRelationRequestSummary(getMeta(User), { company: false, nope: true })).toEqual({
+it('should pass over a relation populated false', () => {
+  expect(getRelationRequestSummary(getMeta(User), { company: false })).toEqual({
     requestedKeys: [],
     joinableKeys: [],
     toManyKeys: [],
@@ -28,9 +27,8 @@ it('should pass over a relation populated false and a key that is no relation', 
 });
 
 /** Client JSON again: a `$count` arrives from `/http` as a populate does. */
-it('should count no relation counted false, nor a key that is no relation', () => {
-  // @ts-expect-error: no such relation
-  expect(countedRelations(getMeta(User), { users: false, nope: true })).toEqual([]);
+it('should count no relation counted false', () => {
+  expect(countedRelations(getMeta(User), { users: false })).toEqual([]);
 });
 
 it('should summarize the relations a populate requests', () => {
@@ -42,9 +40,9 @@ it('should summarize the relations a populate requests', () => {
   expect(getRelationRequestSummary(meta, popProfileTrue).requestedKeys).toEqual(['profile']);
 
   const popNone = {} satisfies QueryPopulate<User>;
-  expect(populatesRelations(meta, popNone)).toBe(false);
+  expect(populatesRelations(popNone)).toBe(false);
 
-  expect(populatesRelations(meta, popProfile)).toBe(true);
+  expect(populatesRelations(popProfile)).toBe(true);
 
   const popBoth: QueryPopulate<User> = { profile: true, users: true };
   const summary = getRelationRequestSummary(meta, popBoth);
@@ -77,10 +75,19 @@ it('should reject in a joined relation the keys only its own query can carry', (
   const paged = { $sort: { name: 1 }, $limit: 5, $skip: 5, $distinct: true } as const;
   expect(getRelationRequestSummary(meta, { users: paged }).toManyKeys).toEqual(['users']);
 
-  // Nothing to inspect in the boolean and array forms.
+  // Nothing to inspect in the boolean form.
   expect(getRelationRequestSummary(meta, { profile: true }).joinableKeys).toEqual(['profile']);
-  // @ts-expect-error: the array form is plain JSON's
-  expect(getRelationRequestSummary(meta, { profile: ['bio'] }).joinableKeys).toEqual(['profile']);
+});
+
+it('should refuse a key naming no relation, populated, counted or turned off', () => {
+  const meta = getMeta(User);
+  const typo: object = { profil: true };
+  const off: object = { profil: false };
+  const refused = "'User' has no relation 'profil'";
+
+  expect(() => getRelationRequestSummary(meta, typo)).toThrow(refused);
+  expect(() => getRelationRequestSummary(meta, off)).toThrow(refused);
+  expect(() => countedRelations(meta, typo)).toThrow(refused);
 });
 
 it('should read the relation at a populate key', () => {
@@ -101,27 +108,21 @@ it('should not read a key of the wrong type as a relation query', () => {
 });
 
 it("should parse a relation's query value", () => {
-  expect(parseRelationQueryValue({ $where: { id: 1 } }).nested).toBe(true);
-  expect(parseRelationQueryValue({ $required: 1 }).nested).toBe(true);
+  expect(parseRelationQueryValue({ $where: { id: 1 } })).toEqual({ query: { $where: { id: 1 } }, required: false });
 
   expect(parseRelationQueryValue({ $select: { id: true }, $required: true })).toEqual({
     query: { $select: { id: true }, $required: true },
     required: true,
-    nested: true,
   });
-  expect(parseRelationQueryValue(['id'])).toEqual({
-    query: { $select: { id: 1 } },
-    required: false,
-    nested: false,
-  });
-  expect(parseRelationQueryValue(true)).toEqual({ query: {}, required: false, nested: false });
-  expect(parseRelationQueryValue(1)).toEqual({ query: {}, required: false, nested: false });
+  expect(() => parseRelationQueryValue(['id'])).toThrow('Expected true/1 or a relation query object');
+  expect(parseRelationQueryValue(true)).toEqual({ query: {}, required: false });
+  expect(parseRelationQueryValue(1)).toEqual({ query: {}, required: false });
   expect(() => parseRelationQueryValue({ $select: 123 })).toThrow('Invalid relation query value');
 });
 
 it('should take a raw $select in a relation query, as the statement does', () => {
   const $select = [sql`1`.as('one')];
-  expect(parseRelationQueryValue({ $select })).toEqual({ query: { $select }, required: false, nested: true });
+  expect(parseRelationQueryValue({ $select })).toEqual({ query: { $select }, required: false });
 });
 
 /**

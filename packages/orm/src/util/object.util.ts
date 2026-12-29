@@ -35,12 +35,12 @@ export function chunk<T>(items: readonly T[], size: number): T[][] {
   return chunks;
 }
 
-/** Whether `obj` has at least one enumerable key. Narrows away `undefined`/`null` for callers. */
 /** Whether `value` is a class, which an arrow, with no `prototype`, is not. */
 export function isClass(value: unknown): boolean {
   return typeof value === 'function' && value.prototype !== undefined;
 }
 
+/** Whether `obj` has at least one enumerable key. Narrows away `undefined`/`null` for callers. */
 export function hasKeys<T>(obj: T): obj is NonNullable<T> {
   if (typeof obj !== 'object' || obj === null) return false;
   for (const _ in obj) return true;
@@ -56,6 +56,13 @@ export function someKey<T extends object>(obj: T, pred: (key: keyof T & string) 
     if (pred(key)) return true;
   }
   return false;
+}
+
+/** Whether any key of `value` satisfies `pred`, at any depth of its maps and lists. */
+export function someNestedKey(value: unknown, pred: (key: string) => boolean): boolean {
+  return Array.isArray(value)
+    ? value.some((item) => someNestedKey(item, pred))
+    : isPlainObject(value) && someKey(value, (key) => pred(key) || someNestedKey(value[key], pred));
 }
 
 /** Whether `key` names an operator (`$eq`, `$push`...) rather than a field. */
@@ -148,4 +155,9 @@ export function jsonDocument(text: string): unknown {
 export function soleEntry(value: unknown): readonly [string, unknown] | undefined {
   const entries = isPlainObject(value) ? Object.entries(value) : [];
   return entries.length === 1 ? entries[0] : undefined;
+}
+
+/** The keys a `{ key: true }` map switches on; anything that is not such a map switches on none. */
+export function namedKeys(map: unknown): string[] {
+  return isRecord(map) ? getKeys(map).filter((key) => map[key]) : [];
 }

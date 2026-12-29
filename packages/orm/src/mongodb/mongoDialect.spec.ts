@@ -48,6 +48,7 @@ import {
   type QueryWhere,
   type AbstractType,
 } from '../type/index.js';
+import { $context } from '../util/contextRefs.js';
 import { refs, sql } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { MongoDialect } from './mongoDialect.js';
@@ -988,7 +989,7 @@ class MongoDialectSpec implements Spec {
   /** An unknown path root is a typo (or an injected key) that would otherwise match nothing. */
   shouldThrowOnUnknownPathRoot() {
     // @ts-expect-error: no such field
-    expect(() => this.dialect.where(Company, { 'nope.city': 'NY' })).toThrow('path nope.city does not exist in');
+    expect(() => this.dialect.where(Company, { 'nope.city': 'NY' })).toThrow("'Company' has no field 'nope.city'");
     // a declared JSON field may carry any embedded path
     expect(this.dialect.where(Company, { 'kind.country': 'NY' })).toEqual({ 'kind.country': 'NY' });
   }
@@ -1245,7 +1246,6 @@ class MongoDialectSpec implements Spec {
     ]);
   }
 
-  /** Same shape as above, but with no ambient context: the security filter must fail closed. */
   /** A looked-up to-one whose policy reads a key the context lacks matches no row, as SQL's join does. */
   shouldLookUpNoRowForAPopulateWhoseContextIsMissing() {
     const pipeline = this.dialect.aggregationPipeline(SecureParent, {
@@ -2004,6 +2004,66 @@ class MongoDialectSpec implements Spec {
     });
   }
 
+  /** The search's own filter holds the scope, whether or not the caller narrows it. */
+  shouldHoldAVectorSearchWithNoWhereToItsPolicies() {
+    @Entity({ name: 'VectorHeld', policies: [{ must: { orgId: $context.orgId } }] })
+    class VectorHeld {
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(f.number()) orgId!: number;
+      @Field(f.column('vector').nullable()) vec!: number[] | null;
+    }
+    const stage = withContext({ orgId: 1 }, () =>
+      this.vectorStage(VectorHeld, { vec: { $vector: [1, 2, 3] } }, undefined, 10),
+    );
+    expect(stage).toMatchObject({ $vectorSearch: { filter: { $and: [{ orgId: 1 }] } } });
+  }
+
+  /** A sort may name what it projects, as on SQL, and never re-orders the distance it ranks by. */
+  shouldSortByANameTheSortProjects() {
+    const $sort: object = { $text: { $order: 'desc', $project: 'score' }, name: 1, score: 1 };
+    const read = this.dialect.readPlan(Item, { $where: { $text: { $value: 'a' } }, $sort });
+    expect(JSON.stringify(read)).toContain('"$sort":{"score":1,"name":1}');
+
+    const ranked = this.dialect.aggregationPipeline(VectorDoc, {
+      $sort: { vec: { $vector: [1, 2, 3], $project: 'dist' }, ...({ dist: -1 } as object) },
+      $limit: 3,
+    });
+    expect(ranked).toContainEqual({ $sort: { dist: 1 } });
+  }
+
+  /** `_id` is the document's key, which an entity names by its own field. */
+  shouldRefuseTheDocumentKeyByItsStoredName() {
+    const $sort: object = { _id: 1 };
+    expect(() => this.dialect.readPlan(Item, { $sort })).toThrow("'Item' has no field '_id'");
+  }
+
+  /** MongoDB searches every field of its index, so naming fewer would answer by one the query leaves out. */
+  shouldRefuseATextSearchNamingPartOfItsIndex() {
+    @Entity({ name: 'TextPart', indexes: (part, index) => [index([part.title, part.secret], { type: 'fulltext' })] })
+    class TextPart {
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(f.string()) title!: string;
+      @Field(f.string()) secret!: string;
+    }
+    expect(() => this.dialect.where(TextPart, { $text: { $fields: { title: true }, $value: 'a' } })).toThrow(
+      "$fields has to name 'secret' too",
+    );
+    expect(this.dialect.where(TextPart, { $text: { $value: 'a' } })).toEqual({ $text: { $search: 'a' } });
+  }
+
+  /** A subquery is SQL, which no document engine runs: refused, never dropped from the filter. */
+  shouldRefuseASubquery() {
+    expect(() => this.dialect.where(Item, { $exists: sql`SELECT 1` })).toThrow('MongoDB');
+  }
+
+  /** A document as a whole is no field, so no aggregate or group reads one. */
+  shouldRefuseAnAggregateOverNoField() {
+    // @ts-expect-error: no such field
+    expect(() => this.dialect.buildAggregateStages(Item, { $select: { doc: { $max: { $ROOT: true } } } })).toThrow(
+      "'Item' has no field '$ROOT'",
+    );
+  }
+
   /** `$sort` keys reach here from dynamic query data, so an unknown one has to be named, not ignored. */
   shouldRejectVectorSearchOnUnknownField() {
     @Entity({ name: 'VectorUnknown' })
@@ -2014,7 +2074,7 @@ class MongoDialectSpec implements Spec {
     expect(() =>
       // @ts-expect-error a field the entity lacks, as the untyped query data `$sort` reads sends one
       this.vectorStage(VectorUnknown, { nope: { $vector: [1, 2, 3] } }, undefined, 10),
-    ).toThrow("Field 'nope' not found in entity 'VectorUnknown'");
+    ).toThrow("'VectorUnknown' has no field 'nope'");
   }
 
   shouldDeriveNumCandidatesFromLimit() {

@@ -1,5 +1,6 @@
 import { getMeta, relationOf } from '../entity/index.js';
 import { codecOf } from '../entity/metadata/definition.js';
+import { findField, findRelation } from '../entity/metadata/lookup.js';
 import type {
   EntityMeta,
   FieldMeta,
@@ -149,10 +150,10 @@ export function aggregateColumnField<E>(
 ): { readonly field: FieldMeta | undefined; readonly join?: QueryJoin } | undefined {
   if (entry.kind === 'fn') {
     const key = aggregatedColumn(entry.op, entry.field);
-    return key === undefined ? undefined : { field: meta.fields[key] };
+    return key === undefined ? undefined : { field: findField(meta, key) };
   }
   const { key, join } = groupPathField(joins, entry.path);
-  return join ? { field: join.meta.fields[key], join } : { field: meta.fields[key] };
+  return join ? { field: findField(join.meta, key), join } : { field: findField(meta, key) };
 }
 
 /** Each aggregate column reading back as a value type, by its alias. */
@@ -273,7 +274,7 @@ function addPathJoins<E>(
     return;
   }
   for (const key of getKeys(map)) {
-    const relation = meta.relations[key];
+    const relation = findRelation(meta, key);
     const value = map[key];
     // A to-many, or a value that is not a map of the relation's own fields, cannot be joined and is
     // reported where the statement names it - the one place that knows how to.

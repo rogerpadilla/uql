@@ -134,4 +134,14 @@ describe('wire rows', () => {
       $count: { ledgers: { $where: { at: new Date(at) } } },
     });
   });
+
+  it('keeps a hidden column in the key an insert answers, which names the row, and in no row', () => {
+    const Enrolment = defineEntity({
+      name: 'WireEnrolment',
+      fields: { courseId: f.number().id(), studentId: f.number().id().wire(false) },
+    });
+    const key = { courseId: 1, studentId: 2 };
+    expect(writeWireData(getMeta(Enrolment), [key], 'ids')).toEqual([key]);
+    expect(writeWireData(getMeta(Enrolment), [key], 'rows')).toEqual([{ courseId: 1 }]);
+  });
 });

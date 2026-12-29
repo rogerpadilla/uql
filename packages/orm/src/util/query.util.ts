@@ -25,8 +25,11 @@ export function keySet<E>(keys: readonly FieldKey<E>[]): QueryConflictKeys<E> {
   return Object.fromEntries(keys.map((key) => [key, true])) as QueryConflictKeys<E>;
 }
 
-/** `where` (or an empty `$where`) with `key` also set to `value`. Keys in one map combine with `AND`. */
+/** `where` (or an empty `$where`) with `key` also set to `value`, beside any condition it has on `key` already. */
 export function whereWith<E>(key: FieldKey<E>, value: unknown, where?: QueryWhere<E>): QueryWhere<E> {
+  if (where?.[key] !== undefined) {
+    return whereAnd(where, [whereWith(key, value)]);
+  }
   return { ...where, [key]: value } as QueryWhere<E>;
 }
 
@@ -82,6 +85,11 @@ export function whereIds<E>(meta: EntityMeta<E>, ids: EntityId<E> | EntityId<E>[
     return whereWith(soleIdOf(meta, 'addressing by a bare id value'), ids);
   }
   return (Array.isArray(ids) ? { $or: ids } : ids) as QueryWhere<E>;
+}
+
+/** The `$where` naming every row but those `ids` names. */
+export function whereNone<E>(meta: EntityMeta<E>, ids: readonly unknown[]): QueryWhere<E> {
+  return { $nor: [whereIds(meta, ids as EntityId<E>[])] } as QueryWhere<E>;
 }
 
 /**

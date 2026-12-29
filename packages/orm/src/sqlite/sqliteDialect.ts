@@ -1,11 +1,4 @@
-import {
-  ANSI_SQL_VALUES,
-  AbstractSqlDialect,
-  type CarriedFields,
-  type DerivedRelation,
-  type RelationRows,
-  type SelectTerm,
-} from '../dialect/abstractSqlDialect.js';
+import { AbstractSqlDialect } from '../dialect/abstractSqlDialect.js';
 import { BYTES_PREFIX } from '../dialect/hydrateColumn.js';
 import {
   chainedCall,
@@ -19,11 +12,18 @@ import {
   jsonSlotArgs,
 } from '../dialect/jsonSql.js';
 import {
+  type CarriedFields,
+  type DerivedRelation,
+  type RelationRows,
+  type SelectTerm,
+} from '../dialect/readSqlDialect.js';
+import { ANSI_SQL_VALUES } from '../dialect/syntaxSqlDialect.js';
+import {
   type EntityMeta,
   type FieldMeta,
   type Query,
   type QueryContext,
-  QuerySql,
+  OperandSql,
   type QueryTextSearchOptions,
   type QueryWhere,
   type SqlDialectFeatures,
@@ -34,8 +34,8 @@ import {
 } from '../type/index.js';
 import { indexDistance, isVectorIndexType } from '../type/vector.js';
 import { declaredIndexName } from '../util/ddlExpression.util.js';
-import { findVectorIndex, findVectorSort, textSearchFields, vectorCandidates } from '../util/dialect.util.js';
 import { isIntegerColumn } from '../util/field.util.js';
+import { findVectorIndex, findVectorSort, textSearchFields, vectorCandidates } from '../util/search.util.js';
 
 /**
  * An FTS5 query over `columns` for what a person typed: each word a quoted string, which FTS5 reads as a
@@ -157,7 +157,7 @@ export class SqliteDialect extends AbstractSqlDialect {
     }
     const name = declaredIndexName(index.name, this.resolveTableName(meta), [{ column: colName }]);
     const table = this.escapeId(prefix ?? this.resolveTableAlias(meta), true, true);
-    const nearest = new QuerySql(({ ctx }) => {
+    const nearest = new OperandSql(({ ctx }) => {
       ctx.append(`${table}rowid IN (SELECT id FROM vector_top_k(`);
       ctx.addValue(name);
       ctx.append(', ');
@@ -238,7 +238,7 @@ export class SqliteDialect extends AbstractSqlDialect {
     meta: EntityMeta<E>,
     search: QueryTextSearchOptions<E>,
   ): void {
-    const columns = textSearchFields(meta, search).map((key) => this.resolveColumnName(key, meta.fields[key]));
+    const columns = textSearchFields(meta, search).map((key) => this.columnOf(meta, key));
     ctx.append(`${this.escapedTableName(meta)} MATCH `);
     ctx.addValue(ftsQuery(columns, search.$value));
   }

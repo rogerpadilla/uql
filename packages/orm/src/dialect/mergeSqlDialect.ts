@@ -11,8 +11,9 @@ import type {
   AbstractType,
 } from '../type/index.js';
 import { assertNonNegativeInteger, getKeys } from '../util/index.js';
-import { AbstractSqlDialect, type ConflictUpdate, fromRows, type SelectTerm } from './abstractSqlDialect.js';
+import { AbstractSqlDialect, type ConflictUpdate, fromRows } from './abstractSqlDialect.js';
 import { UPSERT_SOURCE_ALIAS } from './aliases.js';
+import { type SelectTerm } from './readSqlDialect.js';
 
 /** What SQL Server and Oracle share: paging and upsert spelled as the standard does. */
 export abstract class MergeSqlDialect extends AbstractSqlDialect {

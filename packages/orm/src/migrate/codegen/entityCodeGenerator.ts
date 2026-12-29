@@ -8,10 +8,11 @@ import {
   type RelationshipType,
   type TableNode,
 } from '../../schema/types.js';
-import { camelCase, lowerFirst, pascalCase, singularize, upperFirst } from '../../util/string.util.js';
+import { cachedIn } from '../../util/object.util.js';
+import { camelCase, pascalCase, singularize, upperFirst } from '../../util/string.util.js';
 import { buildFieldOptionsSource, fieldDecoratorSource, fieldImports } from './fieldOptionsSource.js';
 import { buildIndexEntrySource, indexNeedsRaw, isPlainFieldIndex } from './indexEntrySource.js';
-import { memberSource, quoted } from './sourceLiteral.js';
+import { classNames, commentLine, memberSource, paramName, propertyKey, quoted, uniqueNames } from './sourceLiteral.js';
 
 /** The decorator on the other side of a relation. */
 const INVERSE_RELATION: Readonly<Record<RelationshipType, RelationshipType>> = {
@@ -19,6 +20,34 @@ const INVERSE_RELATION: Readonly<Record<RelationshipType, RelationshipType>> = {
   OneToMany: 'ManyToOne',
   ManyToOne: 'OneToMany',
   ManyToMany: 'ManyToMany',
+};
+
+/** The names a generated file imports from uql or reads as globals, which no class of it may shadow. */
+const RESERVED_TYPES = [
+  ...Object.keys(INVERSE_RELATION),
+  'Entity',
+  'Field',
+  'Computed',
+  'Json',
+  'sql',
+  'idKey',
+  'f',
+  'Array',
+  'BigInt',
+  'Boolean',
+  'Date',
+  'Number',
+  'Object',
+  'String',
+  'Symbol',
+  'Uint8Array',
+];
+
+/** What a table's columns and relations are each called in its class, no two alike. */
+type MemberNames = {
+  readonly columns: ReadonlyMap<string, string>;
+  readonly outgoing: ReadonlyMap<RelationshipNode, string>;
+  readonly incoming: ReadonlyMap<RelationshipNode, string>;
 };
 
 /**
@@ -59,7 +88,10 @@ export interface GeneratedEntity {
  * Generates TypeScript entity code from SchemaAST.
  */
 export class EntityCodeGenerator {
-  private readonly options: Required<EntityCodeGeneratorOptions>;
+  private readonly options: Required<Omit<EntityCodeGeneratorOptions, 'classNameTransformer'>>;
+  /** Each table's class name, one of its own even where two tables would share it. */
+  private readonly classNames: ReadonlyMap<TableNode, string>;
+  private readonly members = new Map<TableNode, MemberNames>();
 
   constructor(
     private readonly ast: SchemaAST,
@@ -69,12 +101,43 @@ export class EntityCodeGenerator {
     this.options = {
       uqlImportPath: options.uqlImportPath ?? 'uql-orm',
       addSyncComments: options.addSyncComments ?? true,
-      classNameTransformer: options.classNameTransformer ?? ((tableName) => pascalCase(singular(tableName))),
       propertyNameTransformer: options.propertyNameTransformer ?? camelCase,
       includeRelations: options.includeRelations ?? true,
       includeIndexes: options.includeIndexes ?? true,
       singularize: singular,
     };
+    const { classNameTransformer = (tableName: string) => pascalCase(singular(tableName)) } = options;
+    this.classNames = classNames(ast.tables.values(), (table) => classNameTransformer(table.name), RESERVED_TYPES);
+  }
+
+  private classNameOf(table: TableNode): string {
+    return this.classNames.get(table)!;
+  }
+
+  private membersOf(table: TableNode): MemberNames {
+    return cachedIn(this.members, table, () => {
+      const columns = [...table.columns.keys()];
+      const { outgoingRelations: outgoing, incomingRelations: incoming } = table;
+      const names = uniqueNames(
+        [
+          ...columns.map((column) => this.options.propertyNameTransformer(column)),
+          ...outgoing.map((rel) => this.owningPropertyName(rel)),
+          ...incoming.map((rel) => this.inversePropertyName(rel)),
+        ].map((name) => name || 'unnamed'),
+        // A class declares its constructor by that name, quoted or not.
+        ['constructor'],
+      );
+      const incomingAt = columns.length + outgoing.length;
+      return {
+        columns: new Map(columns.map((column, at) => [column, names[at]])),
+        outgoing: new Map(outgoing.map((rel, at) => [rel, names[columns.length + at]])),
+        incoming: new Map(incoming.map((rel, at) => [rel, names[incomingAt + at]])),
+      };
+    });
+  }
+
+  private columnProperty(table: TableNode, column: string): string {
+    return this.membersOf(table).columns.get(column) ?? this.options.propertyNameTransformer(column);
   }
 
   /** An entity for each table of the AST. */
@@ -89,7 +152,7 @@ export class EntityCodeGenerator {
   }
 
   private generateEntity(table: TableNode): GeneratedEntity {
-    const className = this.options.classNameTransformer(table.name);
+    const className = this.classNameOf(table);
     const fileName = `${className}.ts`;
 
     const imports = this.buildImports(table);
@@ -135,7 +198,7 @@ export class EntityCodeGenerator {
       }
       for (const rel of [...table.incomingRelations, ...table.outgoingRelations]) {
         const relatedTable = rel.from.table === table ? rel.to.table : rel.from.table;
-        const relatedClassName = this.options.classNameTransformer(relatedTable.name);
+        const relatedClassName = this.classNameOf(relatedTable);
         if (relatedTable !== table && !relatedImports.includes(relatedClassName)) {
           relatedImports.push(relatedClassName);
         }
@@ -155,18 +218,18 @@ export class EntityCodeGenerator {
   }
 
   private buildEntityDecorator(table: TableNode): string {
-    const param = lowerFirst(this.options.classNameTransformer(table.name));
+    const param = paramName(this.classNameOf(table));
     const indexes = this.options.includeIndexes
       ? this.declaredIndexes(table).map((index) =>
-          buildIndexEntrySource(index, this.options.propertyNameTransformer, param),
+          buildIndexEntrySource(index, (column) => this.columnProperty(table, column), param),
         )
       : [];
     if (!indexes.length) {
-      return `@Entity({ name: '${table.name}' })`;
+      return `@Entity({ name: ${quoted(table.name)} })`;
     }
     return [
       `@Entity({`,
-      `  name: '${table.name}',`,
+      `  name: ${quoted(table.name)},`,
       `  indexes: (${param}, index) => [`,
       ...indexes.map((index) => `    ${index},`),
       `  ],`,
@@ -181,7 +244,7 @@ export class EntityCodeGenerator {
   /** The `@sync-added` JSDoc a generated member opens with, saying `what` it is, where asked for. */
   private syncDoc(what: string): string[] {
     return this.options.addSyncComments
-      ? ['  /**', `   * @sync-added ${new Date().toISOString().split('T')[0]}`, `   * ${what}`, '   */']
+      ? ['  /**', `   * @sync-added ${new Date().toISOString().split('T')[0]}`, `   * ${commentLine(what)}`, '   */']
       : [];
   }
 
@@ -190,7 +253,7 @@ export class EntityCodeGenerator {
    * one column holding the conventional name the entity would be read by, the first of `_id`, `id`, `uuid`.
    */
   private idKeyBrand(table: TableNode): string | undefined {
-    const property = (column: string) => this.options.propertyNameTransformer(column);
+    const property = (column: string) => this.columnProperty(table, column);
     const keys = (table.primaryKey?.columns ?? []).map(property);
     const properties = [...table.columns.keys()].map(property);
     const conventional = ['_id', 'id', 'uuid'].find((name) => properties.includes(name));
@@ -201,7 +264,7 @@ export class EntityCodeGenerator {
   }
 
   private buildField(col: ColumnNode): string {
-    const propertyName = this.options.propertyNameTransformer(col.name);
+    const propertyName = this.columnProperty(col.table, col.name);
     return [
       ...this.syncDoc(`Column: ${col.name} (${formatTypeDescription(col.type)})`),
       `  ${fieldDecoratorSource(this.buildFieldOptions(col, propertyName), col)}`,
@@ -234,7 +297,7 @@ export class EntityCodeGenerator {
 
   /** The side holding the foreign key; `onDelete`/`onUpdate` only where the database states an action of its own. */
   private buildOutgoingRelation(rel: RelationshipNode): string {
-    const relatedClassName = this.options.classNameTransformer(rel.to.table.name);
+    const relatedClassName = this.classNameOf(rel.to.table);
     const references = this.referencesSource(rel, relatedClassName);
     const options = [
       ...(references ? [`references: ${references}`] : []),
@@ -244,7 +307,7 @@ export class EntityCodeGenerator {
     return [
       ...this.syncDoc(`Relation to ${rel.to.table.name} via ${rel.from.columns.map((c) => c.name).join(', ')}`),
       `  @${rel.type}(() => ${relatedClassName}${options.length ? `, { ${options.join(', ')} }` : ''})`,
-      `  ${this.owningPropertyName(rel)}?: ${relatedClassName};`,
+      `  ${propertyKey(this.membersOf(rel.from.table).outgoing.get(rel)!)}?: ${relatedClassName};`,
     ].join('\n');
   }
 
@@ -278,13 +341,13 @@ export class EntityCodeGenerator {
       return undefined;
     }
     const member = (param: string, column: ColumnNode) =>
-      memberSource(param, this.options.propertyNameTransformer(column.name));
-    const own = lowerFirst(this.options.classNameTransformer(rel.from.table.name));
+      memberSource(param, this.columnProperty(column.table, column.name));
+    const own = paramName(this.classNameOf(rel.from.table));
     const key = rel.to.table.primaryKey?.columns ?? [];
     if (rel.from.columns.length === 1 && key.length === 1 && rel.to.columns[0].name === key[0]) {
       return `(${own}) => ${member(own, rel.from.columns[0])}`;
     }
-    const target = lowerFirst(relatedClassName);
+    const target = paramName(relatedClassName);
     const [local, foreign] = own === target ? ['local', 'foreign'] : [own, target];
     const pairs = rel.from.columns.map(
       (column, i) => `{ local: ${member(local, column)}, foreign: ${member(foreign, rel.to.columns[i])} }`,
@@ -294,15 +357,15 @@ export class EntityCodeGenerator {
 
   /** The inverse side, mapped by the related class's property that points back at this one. */
   private buildIncomingRelation(rel: RelationshipNode): string {
-    const relatedClassName = this.options.classNameTransformer(rel.from.table.name);
-    const param = lowerFirst(relatedClassName);
-    const inverse = memberSource(param, this.owningPropertyName(rel));
+    const relatedClassName = this.classNameOf(rel.from.table);
+    const param = paramName(relatedClassName);
+    const inverse = memberSource(param, this.membersOf(rel.from.table).outgoing.get(rel)!);
     const inverseType = INVERSE_RELATION[rel.type];
     const many = inverseType === 'OneToMany' || inverseType === 'ManyToMany';
     return [
       ...this.syncDoc(`Inverse relation from ${rel.from.table.name}`),
       `  @${inverseType}(() => ${relatedClassName}, { mappedBy: (${param}) => ${inverse} })`,
-      `  ${this.inversePropertyName(rel)}?: ${relatedClassName}${many ? '[]' : ''};`,
+      `  ${propertyKey(this.membersOf(rel.to.table).incoming.get(rel)!)}?: ${relatedClassName}${many ? '[]' : ''};`,
     ].join('\n');
   }
 }
@@ -324,8 +387,8 @@ function propertySource(col: ColumnNode, propertyName: string): string {
   const type = col.type.category === 'json' ? 'Json' : canonicalToTypeScript(col.type);
   const written = col.generatedAs === undefined ? '' : 'readonly ';
   if (col.nullable && !col.isPrimaryKey) {
-    return `${written}${propertyName}?: ${type} | null`;
+    return `${written}${propertyKey(propertyName)}?: ${type} | null`;
   }
   const filled = col.defaultValue !== undefined || col.isAutoIncrement;
-  return `${written}${propertyName}${filled ? '?' : '!'}: ${type}`;
+  return `${written}${propertyKey(propertyName)}${filled ? '?' : '!'}: ${type}`;
 }

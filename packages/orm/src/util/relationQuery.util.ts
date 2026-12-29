@@ -1,8 +1,8 @@
+import { relationOf } from '../entity/metadata/lookup.js';
 import type {
   EntityMeta,
   QueryCount,
   QueryPopulate,
-  QuerySelect,
   RelationKey,
   RelationMeta,
   RelationQuery,
@@ -131,6 +131,7 @@ function assertJoinableRelationQuery(relKey: string, value: unknown): void {
   }
 }
 
+/** The relations a `$populate` asks for, by how each is read. A key naming none is refused, turned off or not. */
 export function getRelationRequestSummary<E>(
   meta: EntityMeta<E>,
   populate?: QueryPopulate<E>,
@@ -142,10 +143,8 @@ export function getRelationRequestSummary<E>(
   const toManyKeys: RelationKey<E>[] = [];
 
   for (const key of getKeys(populate)) {
+    const relOpts = relationOf(meta, key);
     if (!populate[key]) continue;
-
-    const relOpts = meta.relations[key];
-    if (!relOpts) continue;
 
     requestedKeys.push(key);
 
@@ -163,9 +162,9 @@ export function getRelationRequestSummary<E>(
 }
 
 /** True when `$populate` includes at least one relation key. */
-export function populatesRelations<E>(meta: EntityMeta<E>, populate?: QueryPopulate<E>): boolean {
+export function populatesRelations<E>(populate?: QueryPopulate<E>): boolean {
   if (!populate) return false;
-  return someKey(populate, (key) => !!populate[key] && key in meta.relations);
+  return someKey(populate, (key) => !!populate[key]);
 }
 
 /**
@@ -181,8 +180,8 @@ export function countedRelations<E>(
   }
   return getKeys(counts).flatMap((relKey) => {
     const count = counts[relKey];
-    const relation = meta.relations[relKey];
-    if (!count || !relation) {
+    const relation = relationOf(meta, relKey);
+    if (!count) {
       return [];
     }
     const where = typeof count === 'object' ? count.$where : undefined;
@@ -211,8 +210,6 @@ function isRelationQueryObject<E extends object = object>(value: unknown): value
 export type ParsedRelationQuery<E extends object = object> = {
   query: RelationQuery<E>;
   required: boolean;
-  /** Structured relation query object (recurse validation / nested semantics). */
-  nested: boolean;
 };
 
 export function parseRelationQueryValue<E extends object = object>(value: unknown): ParsedRelationQuery<E> {
@@ -227,21 +224,14 @@ export function parseRelationQueryValue<E extends object = object>(value: unknow
     }
   }
   if (isRelationQueryObject(value)) {
-    return { query: value, required: value.$required === true, nested: true };
-  }
-  if (Array.isArray(value)) {
-    const selectMap: QuerySelect<E> = {};
-    for (const key of value) {
-      selectMap[key as keyof QuerySelect<E>] = 1;
-    }
-    return { query: { $select: selectMap }, required: false, nested: false };
+    return { query: value, required: value.$required === true };
   }
   if (value !== undefined && value !== null && value !== true && value !== 1) {
     throw new UqlUsageError(
-      `Invalid relation query value '${String(value)}'. Expected true/1, relation query object, or relation $populate array.`,
+      `Invalid relation query value '${String(value)}'. Expected true/1 or a relation query object.`,
     );
   }
-  return { query: {} as RelationQuery<E>, required: false, nested: false };
+  return { query: {}, required: false };
 }
 
 /** Parses the relation payload for `relKey` */

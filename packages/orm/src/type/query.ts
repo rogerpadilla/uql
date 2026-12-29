@@ -13,7 +13,7 @@ import type { ContextWhere } from './policy.js';
 import type { QueryLock } from './queryLock.js';
 import type { QuerySql } from './querySql.js';
 import type { QueryWhere } from './queryWhere.js';
-import type { BooleanLike, Except, IsMany, PrimaryKey } from './utility.js';
+import type { AbstractType, BooleanLike, Except, IsMany, PrimaryKey } from './utility.js';
 import type { QueryVectorQuery, QueryVectorSearch } from './vector.js';
 
 export type QueryOptions = {
@@ -36,11 +36,25 @@ export type QueryOptions = {
   unfiltered?: boolean;
 };
 
+/** Marks a write naming by id the rows a read of its scope just found. A symbol, as {@link PAST_POLICIES} is. */
+export const SETTLED: unique symbol = Symbol('settled');
+
+/** The rows a cascading delete is already deleting, by entity: one a circle of children names again is left to it. */
+export const DELETING: unique symbol = Symbol('deleting');
+
+/** Marks the querier's own read-back of a write it checks. A symbol, so no caller's options carry it. */
+export const PAST_POLICIES: unique symbol = Symbol('pastPolicies');
+
 /**
  * What a statement runs with, on top of the options its caller passed. Kept apart from {@link QueryOptions}
  * because that one is public, the third argument of every querier method, and none of this is a caller's to set.
  */
 export type StatementOptions = QueryOptions & {
+  /** Reads the entity's own rows past its policies, each relation it reads still held to its own. */
+  readonly [PAST_POLICIES]?: true;
+  /** Drops from the scope what the engine cannot carry in a write, which that read held the rows to. */
+  readonly [SETTLED]?: true;
+  readonly [DELETING]?: ReadonlyMap<AbstractType<unknown>, ReadonlySet<string>>;
   /** What the statement does, which picks the policies scoping it: a read by default. A write's reads take its own. */
   readonly access?: ScopedAccess;
 };

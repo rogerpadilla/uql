@@ -1,12 +1,4 @@
-import {
-  ANSI_SQL_VALUES,
-  type CarriedFields,
-  fromRows,
-  type RelationRows,
-  type SelectTerm,
-  relationTermKey,
-  isolationSetBefore,
-} from '../dialect/abstractSqlDialect.js';
+import { fromRows } from '../dialect/abstractSqlDialect.js';
 import { AGGREGATE_VALUE_ALIAS, JSON_PULL_ALIAS, OUTPUT_ALIAS, OUTPUT_TABLE } from '../dialect/aliases.js';
 import { BYTES_PREFIX } from '../dialect/hydrateColumn.js';
 import {
@@ -20,6 +12,8 @@ import {
   jsonSlotArgs,
 } from '../dialect/jsonSql.js';
 import { MergeSqlDialect } from '../dialect/mergeSqlDialect.js';
+import { type CarriedFields, type RelationRows, type SelectTerm, relationTermKey } from '../dialect/readSqlDialect.js';
+import { ANSI_SQL_VALUES, isolationSetBefore } from '../dialect/syntaxSqlDialect.js';
 import { getMeta } from '../entity/index.js';
 import { generatedKeyOf, type KeyedRow, soleId } from '../entity/metadata/definition.js';
 import { canonicalToSql, resolveColumnCanonicalType } from '../schema/canonicalType.js';

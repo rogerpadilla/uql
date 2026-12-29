@@ -13,6 +13,8 @@ export type TransactionScope = {
   readonly parent: TransactionScope | undefined;
   readonly onCommit: (() => unknown)[];
   nested: Promise<unknown>;
+  /** Why it may not commit: a write in it was refused where the engine undoes no step apart. */
+  refused?: unknown;
 };
 
 /**

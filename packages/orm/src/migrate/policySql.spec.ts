@@ -22,6 +22,71 @@ describe('renderPolicies', () => {
     expect(policy!.statements.at(-1)).toContain('USING (false)');
   });
 
+  it("should keep a policy's $or from escaping its when", () => {
+    @Entity({
+      policies: [{ allow: { $or: [{ ownerId: $context.userId }, { shared: true }] }, when: { role: 'member' } }],
+    })
+    class Shared {
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(f.string().nullable()) ownerId?: string | null;
+      @Field(f.boolean().nullable()) shared?: boolean | null;
+    }
+    const [policy] = renderPolicies(dialect, getMeta(Shared), text);
+    expect(policy!.statements.at(-1)).toMatch(
+      / USING \(.+ IN \('member'\) AND \("ownerId" = .+ OR "shared" = true\)\) WITH/,
+    );
+  });
+
+  it('should hold a must to those its when names alone', () => {
+    @Entity({ policies: [{ must: { ownerId: $context.userId }, when: { role: 'member' } }] })
+    class Ruled {
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(f.string().nullable()) ownerId?: string | null;
+    }
+    const restrictive = renderPolicies(dialect, getMeta(Ruled), text).flatMap(({ statements }) => statements);
+    expect(restrictive.join('\n')).toMatch(
+      /AS RESTRICTIVE .+ USING \(\(.+ IN \('member'\)\) IS NOT TRUE OR "ownerId" = .+\) WITH/,
+    );
+  });
+
+  // The bracket would rename a policy that means the same, which a migration would then replace.
+  it('should not bracket a predicate its when can only narrow', () => {
+    @Entity({ policies: [{ allow: { ownerId: $context.userId, shared: true }, when: { role: 'member' } }] })
+    class Owned {
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(f.string().nullable()) ownerId?: string | null;
+      @Field(f.boolean().nullable()) shared?: boolean | null;
+    }
+    const [policy] = renderPolicies(dialect, getMeta(Owned), text);
+    expect(policy!.statements.at(-1)).toMatch(
+      / USING \(.+ IN \('member'\) AND "ownerId" = .+ AND "shared" = true\) WITH/,
+    );
+  });
+
+  it('should keep one transition from escaping another', () => {
+    @Entity({
+      policies: [
+        {
+          must: {
+            $and: [
+              { $or: [{ $old: { status: 'a' } }, { $new: { status: 'b' } }] },
+              { $or: [{ $old: { status: 'c' } }, { $new: { status: 'd' } }] },
+            ],
+          },
+          ops: ['update'],
+        },
+      ],
+    })
+    class Moved {
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(f.string().nullable()) status?: string | null;
+    }
+    const [trigger] = new SqlSchemaGenerator(dialect).buildAST([Moved]).getTable('Moved')!.triggers;
+    expect(trigger!.statements.join('\n')).toContain(
+      `((OLD."status" = 'a' OR NEW."status" = 'b') AND (OLD."status" = 'c' OR NEW."status" = 'd')) IS NOT TRUE`,
+    );
+  });
+
   it('should hold a policy whose when names the role key to the database roles it lists, compared exactly', () => {
     @Entity({ policies: [{ allow: {}, when: { role: ['anon', 'authenticated'], userId: 'u1' } }] })
     class Listed {

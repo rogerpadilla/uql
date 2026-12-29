@@ -70,6 +70,52 @@ class NpGranted {
   @Field(f.string().nullable()) title?: string | null;
 }
 
+/** Held to its owner for a user alone: whoever the `when` does not name is held to nothing by it. */
+@Entity({ policies: [{ allow: {} }, { must: { ownerId: $context.userId }, when: { role: 'user' } }] })
+class NpRuled {
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.string().nullable()) ownerId?: string | null;
+}
+
+/** Read and updated by anyone, deleted by its owner, with the files it holds. */
+@Entity({
+  policies: [
+    { allow: {}, ops: ['read', 'insert', 'update'] },
+    { allow: { ownerId: $context.userId }, ops: ['delete'] },
+  ],
+})
+class NpFolder {
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.string().nullable()) ownerId?: string | null;
+  @OneToMany(() => NpFile, { mappedBy: (file) => file.folder, cascade: true }) files?: NpFile[];
+}
+
+/** Deleted only while a book is on it, which its own cascade takes off first. */
+@Entity({
+  policies: [
+    { allow: {}, ops: ['read', 'insert'] },
+    { allow: { books: { id: { $gt: 0 } } }, ops: ['delete'] },
+  ],
+})
+class NpShelf {
+  @Field(f.number().autoIncrement()) id?: number;
+  @OneToMany(() => NpBook, { mappedBy: (book) => book.shelf, cascade: true }) books?: NpBook[];
+}
+
+@Entity()
+class NpBook {
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.number().nullable()) shelfId?: number | null;
+  @ManyToOne(() => NpShelf, { references: (book) => book.shelfId }) shelf?: NpShelf;
+}
+
+@Entity()
+class NpFile {
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.number().nullable()) folderId?: number | null;
+  @ManyToOne(() => NpFolder, { references: (file) => file.folderId }) folder?: NpFolder;
+}
+
 /** A row whose status only moves forward, which a trigger holds, as no policy sees the row as found. */
 @Entity({
   policies: [
@@ -117,7 +163,21 @@ const NpTotals = defineView({
   materialized: true,
 }).policies([{ allow: { tenantId: $context.orgId } }]);
 
-const tables = ['NpMember', 'NpChecked', 'NpNote', 'NpProject', 'NpGranted', 'NpShared', 'NpStaged', 'NpTotals'];
+const tables = [
+  'NpMember',
+  'NpChecked',
+  'NpNote',
+  'NpProject',
+  'NpGranted',
+  'NpShared',
+  'NpStaged',
+  'NpTotals',
+  'NpRuled',
+  'NpFile',
+  'NpFolder',
+  'NpBook',
+  'NpShelf',
+];
 
 /** Native, its transactions run as the database role context key `dbRole` names. */
 const native: ExtraOptions = { policies: 'native', role: $context.dbRole };
@@ -144,7 +204,7 @@ const engines: readonly [
     'cockroachdb',
     () => new CrdbQuerierPool(cockroachConnection('test_policy'), native),
     (config) => new CrdbQuerierPool({ ...cockroachConnection('test_policy'), user: 'uql_policy', ...config }, native),
-    'GRANT ALL ON TABLE "NpNote", "NpChecked", "NpGranted", "NpStaged", "NpTotals" TO uql_policy; GRANT ALL ON SEQUENCE "NpNote_id_seq", "NpChecked_id_seq", "NpGranted_id_seq", "NpStaged_id_seq" TO uql_policy; GRANT SELECT ON TABLE "NpGranted" TO uql_policy_reader',
+    'GRANT ALL ON TABLE "NpNote", "NpChecked", "NpGranted", "NpStaged", "NpTotals", "NpRuled", "NpFolder", "NpFile" TO uql_policy; GRANT ALL ON SEQUENCE "NpNote_id_seq", "NpChecked_id_seq", "NpGranted_id_seq", "NpStaged_id_seq", "NpRuled_id_seq", "NpFolder_id_seq", "NpFile_id_seq" TO uql_policy; GRANT SELECT ON TABLE "NpGranted" TO uql_policy_reader',
     false,
   ],
 ];
@@ -174,8 +234,21 @@ describe.each(engines)('native policies on %s', (_engine, owned, held, grant, su
   let owner: SqlQuerierPool;
   let app: SqlQuerierPool;
   const entities = subqueries
-    ? [NpNote, NpProject, NpMember, NpChecked, NpGranted, NpStaged, NpTotals]
-    : [NpNote, NpChecked, NpGranted, NpStaged, NpTotals];
+    ? [
+        NpNote,
+        NpProject,
+        NpMember,
+        NpChecked,
+        NpGranted,
+        NpStaged,
+        NpTotals,
+        NpRuled,
+        NpFolder,
+        NpFile,
+        NpShelf,
+        NpBook,
+      ]
+    : [NpNote, NpChecked, NpGranted, NpStaged, NpTotals, NpRuled, NpFolder, NpFile];
 
   const dropAll = async () => {
     for (const table of tables) {
@@ -374,6 +447,29 @@ describe.each(engines)('native policies on %s', (_engine, owned, held, grant, su
     await expect(asTenant(1, () => owner.count(NpNote))).rejects.toThrow(
       "a pool with policies: 'native' runs a context's statements as a role",
     );
+  });
+
+  it('should hold a must to those its when names alone', async () => {
+    await owner.insertMany(NpRuled, [{ ownerId: 'a' }, { ownerId: 'b' }]);
+    const count = (role: string) => withContext({ userId: 'a', role }, () => app.count(NpRuled));
+
+    expect([await count('user'), await count('admin')]).toEqual([1, 2]);
+  });
+
+  it('should keep the children of a parent its delete policy keeps', async () => {
+    await owner.insertOne(NpFolder, { ownerId: 'a', files: [{}] });
+
+    expect(await asUser('b', () => app.deleteMany(NpFolder, { $where: { ownerId: 'a' } }))).toBe(0);
+    expect(await owner.count(NpFile)).toBe(1);
+    expect(await asUser('a', () => app.deleteMany(NpFolder, { $where: { ownerId: 'a' } }))).toBe(1);
+    expect(await owner.count(NpFile)).toBe(0);
+  });
+
+  it.runIf(subqueries)('should undo a cascade whose parent its delete policy then keeps', async () => {
+    const id = await app.insertOne(NpShelf, { books: [{}] });
+    const refused = await refusal(app.deleteOneById(NpShelf, id));
+    expect(refused).toMatchObject({ message: "the policies of 'NpShelf' keep a row whose children this delete took" });
+    expect([await owner.count(NpShelf), await owner.count(NpBook)]).toEqual([1, 1]);
   });
 
   it('should run a context as the database role it names, for its transaction alone', async () => {

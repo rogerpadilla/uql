@@ -14,22 +14,19 @@ import {
   type VectorDistance,
   type VectorMetric,
 } from '../type/index.js';
-import { fulltextConfig, fulltextIndexOver, hasVectorNear, textSearchFields } from '../util/dialect.util.js';
 import { isIntegerColumn, jsonPathKeys } from '../util/field.util.js';
+import { isPlainObject } from '../util/object.util.js';
 import { contextSetting } from '../util/policy.util.js';
+import { fulltextConfig, fulltextIndexOver, hasVectorNear, textSearchFields } from '../util/search.util.js';
 import { sql } from '../util/sql.js';
 import { escapePgSqlLiteral, PG_UTC, pgArrayText } from '../util/sqlLiteral.js';
 import type { DialectOptions } from './abstractDialect.js';
-import {
-  ANSI_SQL_VALUES,
-  AbstractSqlDialect,
-  type CarriedFields,
-  type RelationRows,
-  type SelectTerm,
-} from './abstractSqlDialect.js';
+import { AbstractSqlDialect } from './abstractSqlDialect.js';
 import { JSON_PULL_ALIAS, RELATION_ROW_ALIAS } from './aliases.js';
 import { BYTES_PREFIX, type HydrateKind } from './hydrateColumn.js';
 import { type JsonAccessMode, type JsonContainer, type JsonKeyWrite, type JsonSlot, unlessThen } from './jsonSql.js';
+import { type CarriedFields, type RelationRows, type SelectTerm } from './readSqlDialect.js';
+import { ANSI_SQL_VALUES } from './syntaxSqlDialect.js';
 import { resolveVectorCast, toSparsevecLiteral } from './vectorCast.js';
 
 /** A Postgres-wire dialect's options: the base's, and how its driver binds a parameter. */
@@ -234,13 +231,13 @@ export abstract class PgLikeSqlDialect extends AbstractSqlDialect {
 
   override normalizeValue(value: unknown): unknown {
     if (Array.isArray(value)) {
-      return this.driverCapabilities.nativeArrays ? this.normalizeElements(value) : pgArrayText(value);
+      return this.driverCapabilities.nativeArrays ? value.map((item) => this.normalizeValue(item)) : pgArrayText(value);
     }
-    return super.normalizeValue(value);
-  }
-
-  private normalizeElements(values: readonly unknown[]): unknown[] {
-    return values.map((item) => (Array.isArray(item) ? this.normalizeElements(item) : super.normalizeValue(item)));
+    if (typeof value !== 'object' || value === null || value instanceof Date) {
+      return super.normalizeValue(value);
+    }
+    // A driver of this family sends an object as JSON, which a JSON column is compared with, or as its `toPostgres` says.
+    return isPlainObject(value) ? JSON.stringify(value) : value;
   }
 
   override placeholder(index: number): string {

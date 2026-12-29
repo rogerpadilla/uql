@@ -2,6 +2,34 @@
 
 Newest first, `[yyyy-mm-dd]`. One short line per change: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [1.1.0] - 2026-12-28
+
+Upgrade if you serve an API with fields hidden by `wire`, or hold rows with policies: both could be got past. Run a migration afterwards, which replaces the policies, checks, partial indexes and triggers whose SQL was wrong. Some queries that were quietly misread are now refused, by name: see the [upgrade guide](https://uql-orm.dev/upgrade-guide).
+
+- **Fixed (http):** a field hidden by `wire` can no longer be read, filtered, sorted or searched by, whether by its column's name, a dotted path, an empty `$select`, a `$text` or a populated row's key.
+- **Fixed (http):** a call by id keeps the conditions a middleware adds on the key, and is refused where `wire` hides the key.
+- **Fixed (http):** an update replacing a one-to-one row is refused where that entity's `wire` takes no `delete`.
+- **Fixed (querier):** a policy is checked on what a write leaves: on computed columns too, with no row counting as proof for itself, and through relations held to their own policies.
+- **Fixed (querier):** a row is checked before the children it is saved with: a project created with its first member needs a policy that lets its owner in.
+- **Fixed (querier):** a write a policy refuses is undone even where its error is caught inside a transaction; on MongoDB that transaction no longer commits.
+- **Fixed (querier):** a `sql` condition holding an `OR` no longer reaches past filters and policies from inside a group.
+- **Fixed (querier):** `policies: 'native'` refuses an empty context where its role reads past row-level security, and a cascading delete keeps the children of a parent its delete policy keeps.
+- **Fixed (querier):** policies and filters that read each other in a circle are refused by name, and a cascading delete ends where rows are each other's children.
+- **Fixed (querier):** `restoreMany` keeps a condition on the soft-delete field, where it restored rows that condition left out.
+- **Fixed (querier):** a `$sort` by a vector after one by a relation binds each its own values, and `{ $not: {} }` on a field is no condition on SQL, where it was invalid.
+- **Fixed (migrate):** a native policy with a `when` holds exactly the rows it names, a `must`, an `$or` or several transitions included.
+- **Fixed (migrate):** a stored aggregate filtered by an `$or` counts right as a row changes parent, on engines whose triggers fire per row.
+- **Fixed (migrate):** `generate:from-db` writes any table or column name as valid code, where a hostile one could run its own.
+- **Fixed (mongodb):** a vector search with no `$where` is held to filters and policies: list their columns in its Atlas `vectorSearch` index.
+- **Fixed (mongodb):** a populated to-one filtered by one of its own relations, by the query or its policies, is read, where it was refused.
+- **Fixed (mongodb, turso, mysql):** an update or a delete held to a policy reading a relation runs, a versioned one included.
+- A key that names no field or relation is refused in every clause, where it was ignored or read as a column, and so is `$populate: { author: ['name'] }`: write `{ author: { $select: { name: true } } }`.
+- A read left no field is refused, by its `$select` or with every field `eager(false)`, where it read every one.
+- A `$text` on MongoDB whose `$fields` leave out a field its index covers is refused, where `$fields` was ignored.
+- An object sent as a value, but for a date or bytes, is refused on MySQL, MariaDB, SQLite and SQL Server.
+- `mysql2` 3.17 or later is required.
+- `getMeta(Entity).fields` and `.relations` are typed by the entity's keys alone, and have no prototype.
+
 ## [1.0.3] - 2026-12-18
 
 - No behaviour change; dependencies upgraded.

@@ -1,11 +1,9 @@
 import { expect, it } from 'vitest';
-import { getMeta } from '../entity/index.js';
-import { Reading, Tax, User } from '../test/index.js';
 import type { QueryWhere } from '../type/index.js';
-import { memberRefs, refs, sql } from '../util/sql.js';
+import { sql } from '../util/sql.js';
 import {
-  fieldsRead,
   groupClauses,
+  joinsByAnd,
   likePattern,
   likeLiteral,
   likeRegex,
@@ -87,31 +85,20 @@ it('should read a $size as the comparisons of a length, the same on every engine
   expect(() => sizeComparisons({ $like: 1 })).toThrow('unsupported $size comparison operator: $like');
 });
 
-// Read off the query: a JSON path is its column, a ref to the row its field, and what the query does not show unknown.
-it('should name the fields a $where reads, or none where it reads what it does not show', () => {
-  const reading = getMeta(Reading);
-  const read = (where: QueryWhere<Reading>) => {
-    const fields = fieldsRead(reading, where);
-    return fields && [...fields];
-  };
-  expect(read({ 'doc.name': 'a', $or: [{ low: { $lt: refs(Reading).high } }, { $not: [{ open: true }] }] })).toEqual([
-    'doc',
-    'low',
-    'high',
-    'open',
-  ]);
-  expect(read({ name: { $in: [refs(Tax).name] } })).toEqual(['name']);
-  // A definition's ref names no entity: it is the row's own.
-  expect(read({ low: { $lt: memberRefs<Reading>().high } })).toEqual(['low', 'high']);
-  expect(read({ $and: [sql`1 = 1`] })).toBeUndefined();
-  expect(read({ name: sql`'a'` })).toBeUndefined();
-  expect(read({ $exists: sql`SELECT 1` })).toBeUndefined();
-  expect(fieldsRead(getMeta(Tax), { category: { name: 'a' } })).toBeUndefined();
-  expect(fieldsRead(getMeta(User), {})).toEqual(new Set());
-});
-
 it('should read a group naming no clauses as none, and refuse one that is no list', () => {
   expect(groupClauses('$and', undefined)).toEqual([]);
   // @ts-expect-error a group holds a list of clauses
   expect(() => groupClauses('$or', { id: 1 })).toThrow('$or expects an array, got object');
+});
+
+it.each<[string, object, boolean]>([
+  ['nothing', {}, true],
+  ['several keys', { id: 1, name: 'a' }, true],
+  ['an $and of several', { $and: [{ id: 1 }, { id: 2 }] }, true],
+  ['an $or', { $or: [{ id: 1 }, { id: 2 }] }, false],
+  ['a lone field, which may render an OR', { id: 1 }, false],
+  ['a group of one, as that one', { $and: [{ $or: [{ id: 1 }, { id: 2 }] }] }, false],
+  ['a group of one raw SQL', { $and: [sql`a OR b`] }, false],
+])('should tell whether a predicate stands beside another without brackets: %s', (_, where, joined) => {
+  expect(joinsByAnd(where)).toBe(joined);
 });

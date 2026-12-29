@@ -64,13 +64,29 @@ class WalkedChild {
   parent?: WalkedParent;
 }
 
+/** A row may be its own children's child, so the walk has to know where it has been. */
+@Entity()
+class WalkedNode {
+  @Field(f.number().autoIncrement())
+  id?: number;
+
+  @Field(f.number().nullable())
+  parentId?: number | null;
+
+  @OneToMany(() => WalkedNode, { mappedBy: (node) => node.parent, cascade: 'delete' })
+  children?: WalkedNode[];
+
+  @ManyToOne(() => WalkedNode, { references: (node) => node.parentId })
+  parent?: WalkedNode;
+}
+
 describe('cascade delegation', () => {
   const pool = new SqliteQuerierPool(':memory:');
   let querier: Awaited<ReturnType<typeof pool.getQuerier>>;
 
   beforeEach(async () => {
     querier = await pool.getQuerier();
-    for (const table of ['DelegatedChild', 'DelegatedParent', 'WalkedChild', 'WalkedParent']) {
+    for (const table of ['DelegatedChild', 'DelegatedParent', 'WalkedChild', 'WalkedParent', 'WalkedNode']) {
       await querier.run(sql.text(`DROP TABLE IF EXISTS \`${table}\``));
     }
     await querier.run(sql.text('CREATE TABLE `DelegatedParent` (`id` INTEGER PRIMARY KEY, `name` TEXT)'));
@@ -79,6 +95,7 @@ describe('cascade delegation', () => {
         'CREATE TABLE `DelegatedChild` (`id` INTEGER PRIMARY KEY, `parentId` INTEGER REFERENCES `DelegatedParent`(`id`) ON DELETE CASCADE)',
       ),
     );
+    await querier.run(sql.text('CREATE TABLE `WalkedNode` (`id` INTEGER PRIMARY KEY, `parentId` INTEGER)'));
     await querier.run(sql.text('CREATE TABLE `WalkedParent` (`id` INTEGER PRIMARY KEY, `name` TEXT)'));
     await querier.run(
       sql.text(
@@ -128,6 +145,18 @@ describe('cascade delegation', () => {
       ['COMMIT'],
     ]);
     expect(await querier.findMany(WalkedChild, { $select: { id: true } })).toEqual([]);
+  });
+
+  it("should end where rows are each other's children", async () => {
+    await querier.insertMany(WalkedNode, [
+      { id: 1, parentId: 2 },
+      { id: 2, parentId: 1 },
+      { id: 3, parentId: null },
+    ]);
+
+    expect(await querier.deleteMany(WalkedNode, { $where: { id: 1 } })).toBe(1);
+
+    expect(await querier.findMany(WalkedNode, { $select: { id: true } })).toEqual([{ id: 3 }]);
   });
 
   /**

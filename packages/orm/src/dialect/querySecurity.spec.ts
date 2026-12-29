@@ -8,7 +8,6 @@ import { PostgresDialect } from '../postgres/postgresDialect.js';
 import { SqliteDialect } from '../sqlite/sqliteDialect.js';
 import { Company, Invoice, User } from '../test/index.js';
 import type { QueryWhere } from '../type/index.js';
-import { normalizeScalarFieldSelection } from '../util/dialect.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 
 describe('context in SQL on an engine holding no row to a policy', () => {
@@ -19,26 +18,6 @@ describe('context in SQL on an engine holding no row to a policy', () => {
     expect(() => dialect.contextRead('tenantId', 'text')).toThrow("MySQL reads no context key in SQL, so 'tenantId'");
     expect(() => dialect.rowSecurityBypassQuery()).toThrow('MySQL holds no row to a policy itself');
     expect(() => dialect.rowSecurityApplies(getMeta(Company))).toThrow('MySQL holds no row to a policy itself');
-  });
-});
-
-describe('normalizeScalarFieldSelection - field validation', () => {
-  const userMeta = getMeta(User);
-
-  it('should filter out unknown fields from $select', () => {
-    // @ts-expect-error: not a field of `User`
-    const result = normalizeScalarFieldSelection(userMeta, { name: true, nonexistent: true });
-    expect(result).toEqual(['name']);
-  });
-
-  it('should handle empty $select - falls back to all fields', () => {
-    const result = normalizeScalarFieldSelection(userMeta, {});
-    expect(result).toContain('name');
-  });
-
-  it('should exclude a field $select gives false', () => {
-    const result = normalizeScalarFieldSelection(userMeta, { name: false });
-    expect(result).not.toContain('name');
   });
 });
 
@@ -57,17 +36,6 @@ describe('SQL generation - WHERE parameterization', () => {
 });
 
 describe('SQL generation - $select field name validation', () => {
-  it('should reject unknown field keys from $select at runtime', () => {
-    const pg = new PostgresDialect();
-    const ctx = pg.createContext();
-    // Use type assertion to bypass compile-time checking (simulates user input)
-    // @ts-expect-error: not a field of `User`
-    pg.find(ctx, User, { $select: { name: true, fakeField: true } });
-    // Only 'name' should appear in SQL, not 'fakeField'
-    expect(ctx.sql).toContain('"name"');
-    expect(ctx.sql).not.toContain('fakeField');
-  });
-
   it('should escape field names in $select', () => {
     const pg = new PostgresDialect();
     const ctx = pg.createContext();
@@ -78,14 +46,6 @@ describe('SQL generation - $select field name validation', () => {
 });
 
 describe('SQL generation - a falsy $select field name', () => {
-  it('should ignore unknown field keys a falsy $select names at runtime', () => {
-    const pg = new PostgresDialect();
-    const ctx = pg.createContext();
-    // @ts-expect-error: not a field of `User`
-    pg.find(ctx, User, { $select: { nonexistent: false } });
-    expect(ctx.sql).toContain('"name"');
-  });
-
   it('should leave an excluded field out of the statement', () => {
     const pg = new PostgresDialect();
     const ctx = pg.createContext();
@@ -121,17 +81,6 @@ describe('SQL generation - $where operator safety', () => {
     // The malicious value should be parameterized (stored as nested array for IN clause)
     const flatValues = ctx.values.flat(Number.POSITIVE_INFINITY);
     expect(flatValues).toContain("'; DROP TABLE users; --");
-  });
-});
-
-describe('SQL generation - relation field safety', () => {
-  it('should do not include relation fields in scalar select at runtime', () => {
-    const pg = new PostgresDialect();
-    const ctx = pg.createContext();
-    // @ts-expect-error: a relation, which `$populate` reads
-    pg.find(ctx, User, { $select: { name: true, company: true } });
-    expect(ctx.sql).toContain('"name"');
-    expect(ctx.sql).not.toMatch(/"company"/);
   });
 });
 

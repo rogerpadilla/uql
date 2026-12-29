@@ -1,6 +1,7 @@
 import { getContext } from '../context/context.js';
 import { GROUP_OPS, groupClauses, isGroupOp } from '../dialect/operators.js';
 import { getMeta } from '../entity/metadata/definition.js';
+import { findMember } from '../entity/metadata/lookup.js';
 import {
   type AbstractType,
   type ContextKeyRef,
@@ -71,6 +72,13 @@ export function mapContextRefs(value: unknown, onRef: (ref: ContextKeyRef) => un
   return isPlainObject(value)
     ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapContextRefs(item, onRef)]))
     : value;
+}
+
+/** Whether `value` reads a context key at any depth. */
+export function readsContext(value: unknown): boolean {
+  return (
+    isContextRef(value) || ((Array.isArray(value) || isPlainObject(value)) && Object.values(value).some(readsContext))
+  );
 }
 
 /** The context keys `value` reads, in the order met. */
@@ -167,7 +175,7 @@ export function bindContext<E>(
   read: ContextRead,
   positive = true,
 ): BoundWhere<E> {
-  if (!contextKeys(where).size) {
+  if (!readsContext(where)) {
     return Object.keys(where).length === 0 || (where as QueryWhere<E>);
   }
   const parts = Object.entries(where).map(([key, value]): BoundWhere<E> => {
@@ -182,12 +190,12 @@ export function bindContext<E>(
       const side = bindContext(meta, value as PolicyWhere<E>, read, positive);
       return typeof side === 'boolean' ? side : ({ [key]: side } as QueryWhere<E>);
     }
-    const relation = meta.relations[key];
-    if (relation) {
-      const bound = bindContext(getMeta(relation.entity!()), value as PolicyWhere<object>, read);
+    const member = findMember(meta, key);
+    if (member?.kind === 'relation') {
+      const bound = bindContext(getMeta(member.relation.entity()), value as PolicyWhere<object>, read);
       return bound === false ? false : ({ [key]: bound === true ? {} : bound } as QueryWhere<E>);
     }
-    const field = bindField(value, (ref) => read(ref, meta.fields[key as FieldKey<E>]));
+    const field = bindField(value, (ref) => read(ref, member?.kind === 'field' ? member.field : undefined));
     return field === MISSING ? !positive : ({ [key]: field } as QueryWhere<E>);
   });
   return andBound(parts);
@@ -325,7 +333,9 @@ export function isRowSide(key: string): key is RowSide {
 }
 
 /** The conditions `where` ANDs, each `$and`'s spliced in, as one-key predicates. */
-function conjunctParts<E>(where: PolicyWhere<E>): PolicyWhere<E>[] {
+export function conjunctParts<E>(where: QueryWhere<E>): QueryWhere<E>[];
+export function conjunctParts<E>(where: PolicyWhere<E>): PolicyWhere<E>[];
+export function conjunctParts<E>(where: PolicyWhere<E>): PolicyWhere<E>[] {
   return Object.entries(where).flatMap(([key, value]): PolicyWhere<E>[] =>
     key === '$and' && Array.isArray(value)
       ? value.flatMap((clause: PolicyWhere<E> | QuerySql): PolicyWhere<E>[] =>

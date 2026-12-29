@@ -1,3 +1,4 @@
+import { fieldOf } from '../entity/metadata/lookup.js';
 import type {
   EntityIndexMeta,
   EntityMeta,
@@ -11,7 +12,7 @@ import type {
   VectorMetric,
 } from '../type/index.js';
 import { unsupportedVectorMetric } from '../type/vector.js';
-import { findVectorIndex, findVectorSort, vectorCandidates, vectorDistanceOf } from '../util/dialect.util.js';
+import { findVectorIndex, findVectorSort, vectorCandidates, vectorDistanceOf } from '../util/search.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { AbstractDialect } from './abstractDialect.js';
 import { encodeFloat32s, type VectorCast } from './vectorCast.js';
@@ -80,8 +81,8 @@ export abstract class VectorSqlDialect extends AbstractDialect {
     meta: EntityMeta<E>,
     key: string,
     search: QueryVectorQuery,
-  ): { colName: string; distance: VectorDistance; field: FieldOptions | undefined } {
-    const field = meta.fields[key];
+  ): { colName: string; distance: VectorDistance; field: FieldOptions } {
+    const field = fieldOf(meta, key);
     return { colName: this.resolveColumnName(key, field), distance: vectorDistanceOf(meta, key, search), field };
   }
 

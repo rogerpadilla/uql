@@ -1,5 +1,6 @@
 import { getMeta } from '../entity/index.js';
 import { refreshOrder } from '../entity/metadata/definition.js';
+import { findField } from '../entity/metadata/lookup.js';
 import type { AnyMigrationOperation, IndexDefinition } from '../migrate/builder/types.js';
 import { INDEX_CAPABILITIES } from '../migrate/ddl/indexCapabilities.js';
 import { assertExpressible } from '../migrate/ddl/indexDdl.js';
@@ -25,9 +26,9 @@ import {
 } from '../type/index.js';
 import { indexDistance, unsupportedVectorMetric } from '../type/vector.js';
 import { declaredIndexes, renderIndex, sortedEnum } from '../util/ddlExpression.util.js';
-import { findVectorIndex, fulltextConfig, fulltextWeights, indexedDistance } from '../util/dialect.util.js';
 import { entryKeys, entryModifiers, renamedEntry } from '../util/indexEntry.util.js';
 import { definedEntries, hasKeys } from '../util/object.util.js';
+import { findVectorIndex, fulltextConfig, fulltextWeights, indexedDistance } from '../util/search.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { type MongoIndexKey, type MongoValidator, serializeMongoCommand, validatorCheck } from './mongoCommand.js';
 import { MongoDialect } from './mongoDialect.js';
@@ -100,7 +101,7 @@ export class MongoSchemaGenerator extends MongoDialect implements SchemaGenerato
       });
       const [first] = declared;
       const vectorKey = options.type === 'vectorSearch' && typeof first?.column === 'string' ? first.column : undefined;
-      const vector = vectorKey === undefined ? undefined : meta.fields[vectorKey];
+      const vector = vectorKey === undefined ? undefined : findField(meta, vectorKey);
       const index = renderIndex(
         collectionName,
         { ...options, entries },

@@ -302,12 +302,24 @@ describe('createApi', () => {
       name: 'J',
     });
     await api.call(
-      { entity: 'user', op: 'updateMany', query: { $where: { status: 1 } }, payload: { status: 2 } },
+      { entity: 'user', op: 'updateMany', query: { $where: { name: 'a' } }, payload: { name: 'b' } },
       undefined,
     );
-    expect(mockQuerier.updateMany).toHaveBeenCalledWith(User, expect.objectContaining({ $where: { status: 1 } }), {
-      status: 2,
+    expect(mockQuerier.updateMany).toHaveBeenCalledWith(User, expect.objectContaining({ $where: { name: 'a' } }), {
+      name: 'b',
     });
+  });
+
+  it('should keep a condition on the key beside the one a call by id adds', async () => {
+    mockQuerier.updateMany.mockResolvedValue(0);
+    const scoped: EntityMiddleware<User> = (call, _context, next) =>
+      next({ ...call, query: { ...call.query, $where: { id: { $in: ['1'] } } } });
+    const api = createApi({ pool, include: [serve(User, { use: [scoped] })] });
+
+    await api.call({ entity: 'user', op: 'updateOneById', id: '2', payload: { name: 'J' } }, undefined);
+
+    const $where = { id: { $in: ['1'] }, $and: [{ id: '2' }] };
+    expect(mockQuerier.updateMany).toHaveBeenLastCalledWith(User, expect.objectContaining({ $where }), { name: 'J' });
   });
 
   it('should delete softly by default, and for good where the call says so', async () => {
@@ -318,8 +330,8 @@ describe('createApi', () => {
     expect(mockQuerier.deleteMany).toHaveBeenCalledWith(User, expect.objectContaining({ $where: { id: '1' } }), {
       hardDelete: true,
     });
-    await api.call({ entity: 'user', op: 'deleteMany', query: { $where: { status: 1 } } }, undefined);
-    expect(mockQuerier.deleteMany).toHaveBeenLastCalledWith(User, expect.objectContaining({ $where: { status: 1 } }), {
+    await api.call({ entity: 'user', op: 'deleteMany', query: { $where: { name: 'a' } } }, undefined);
+    expect(mockQuerier.deleteMany).toHaveBeenLastCalledWith(User, expect.objectContaining({ $where: { name: 'a' } }), {
       hardDelete: false,
     });
   });
