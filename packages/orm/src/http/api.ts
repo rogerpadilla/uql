@@ -1,8 +1,8 @@
 import { getContext as ambientContext, withContext } from '../context/context.js';
 import { getMeta, soleIdOf } from '../entity/index.js';
 import { assertPageable } from '../querier/keyset.js';
+import { whereWith } from '../query/where.js';
 import { opDoes, type Querier, type QuerierPool, type Type, type UqlContext } from '../type/index.js';
-import { whereWith } from '../util/query.util.js';
 import { UqlError, UqlRequestError, UqlUsageError } from '../util/uqlError.js';
 import { type ApiCall, type ApiMiddleware, callOf, chain, isCallOf } from './apiCall.js';
 import { exposedQuery, type Served, type ServedEntities, servedEntry } from './exposure.js';

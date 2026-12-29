@@ -11,9 +11,9 @@ import { defineView, Entity, f, Field, ManyToOne, OneToMany } from '../entity/in
 import type { AbstractPgQuerierPool } from '../postgres/abstractPgQuerierPool.js';
 import { PgQuerierPool } from '../postgres/pgQuerierPool.js';
 import { queryErrorKind } from '../querier/queryError.js';
+import { $context } from '../query/contextRefs.js';
 import { cockroachConnection, postgresConnection, provisioningTimeout } from '../test/index.js';
 import type { ExtraOptions, SqlQuerierPool } from '../type/index.js';
-import { $context } from '../util/contextRefs.js';
 import { sql } from '../util/sql.js';
 import { detectDrift } from './drift/driftDetector.js';
 import { Migrator } from './migrator.js';

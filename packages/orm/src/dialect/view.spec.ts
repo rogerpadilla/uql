@@ -6,9 +6,9 @@ import { MySqlDialect } from '../mysql/mysqlDialect.js';
 import { SnakeCaseNamingStrategy } from '../namingStrategy/index.js';
 import '../test/secureEntityMock.js';
 import { PostgresDialect } from '../postgres/postgresDialect.js';
+import { $context } from '../query/contextRefs.js';
 import type { AbstractType } from '../type/index.js';
 import { renderSql } from '../type/querySql.js';
-import { $context } from '../util/contextRefs.js';
 import { refs, sql, tableOf } from '../util/sql.js';
 import type { AbstractSqlDialect } from './abstractSqlDialect.js';
 

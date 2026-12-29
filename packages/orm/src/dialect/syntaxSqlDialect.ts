@@ -1,5 +1,6 @@
 import { fieldOf, getMeta } from '../entity/index.js';
 import { findField } from '../entity/metadata/lookup.js';
+import { betweenBounds, inOperands, LIKE_OPS, ORDERED_SYMBOLS, sizeComparisons } from '../query/operators.js';
 import {
   type IsolationLevel,
   type SavepointCommand,
@@ -25,7 +26,6 @@ import { escapeSqlId, isPlainObject, columnRef } from '../util/index.js';
 import { cachedIn } from '../util/object.util.js';
 import { escapeAnsiSqlLiteral } from '../util/sqlLiteral.js';
 import { UqlUsageError } from '../util/uqlError.js';
-import { betweenBounds, inOperands, LIKE_OPS, ORDERED_SYMBOLS, sizeComparisons } from './operators.js';
 import { VectorSqlDialect } from './vectorSqlDialect.js';
 
 /** Conditions joined by `AND`, parenthesized where there is more than one. */

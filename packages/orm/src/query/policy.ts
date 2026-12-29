@@ -1,5 +1,4 @@
 import { getContext } from '../context/context.js';
-import { GROUP_OPS, groupClauses, isGroupOp } from '../dialect/operators.js';
 import { getMeta } from '../entity/metadata/definition.js';
 import { findMember } from '../entity/metadata/lookup.js';
 import {
@@ -21,11 +20,12 @@ import {
   QuerySql,
   type UqlContext,
 } from '../type/index.js';
+import { utcTimestamp } from '../util/date.js';
+import { fieldKeys } from '../util/field.util.js';
+import { isPlainObject } from '../util/object.util.js';
 import { isContextRef } from './contextRefs.js';
-import { utcTimestamp } from './date.js';
-import { fieldKeys } from './field.util.js';
-import { isPlainObject } from './object.util.js';
-import { whereAnd, whereAnyOf, whereWith } from './query.util.js';
+import { GROUP_OPS, groupClauses, isGroupOp } from './operators.js';
+import { whereAnd, whereAnyOf, whereWith } from './where.js';
 
 /**
  * What the querier does to hold statements to the policies, under each {@link PolicyMode}: whether it ANDs their

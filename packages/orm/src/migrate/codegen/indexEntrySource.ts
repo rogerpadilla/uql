@@ -1,8 +1,8 @@
+import { fulltextConfig } from '../../query/search.js';
 import type { IndexNode } from '../../schema/types.js';
 import { type IndexEntry, type IndexValueType, isVectorIndexType } from '../../type/index.js';
 import { jsonPathKeys } from '../../util/field.util.js';
 import { isElementsType } from '../../util/indexEntry.util.js';
-import { fulltextConfig } from '../../util/search.util.js';
 import { memberSource, quoted, sqlTag } from './sourceLiteral.js';
 
 /** What building an `indexes` entry's source needs besides the index itself. */

@@ -11,8 +11,8 @@ import {
   OneToMany,
   OneToOne,
 } from '../entity/index.js';
+import { $context } from '../query/contextRefs.js';
 import { fixedKey, idKey, type Json, versionKey } from '../type/index.js';
-import { $context } from '../util/contextRefs.js';
 import { sql } from '../util/index.js';
 
 declare module '../type/index.js' {

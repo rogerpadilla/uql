@@ -1,6 +1,18 @@
 import type { AbstractSqlDialect } from '../dialect/index.js';
-import { joinsByAnd } from '../dialect/operators.js';
-import { readsRelations } from '../dialect/whereReads.js';
+import { joinsByAnd } from '../query/operators.js';
+import {
+  asWhere,
+  bindContext,
+  boundTransitions,
+  type ContextRead,
+  POLICY_OPS,
+  movesRefused,
+  POLICY_SIDES,
+  policiesOf,
+  project,
+} from '../query/policy.js';
+import { assertPoliciesEnd } from '../query/policyGraph.js';
+import { readsRelations } from '../query/whereReads.js';
 import type { PolicySchema } from '../schema/types.js';
 import {
   type ContextWhere,
@@ -13,18 +25,6 @@ import {
   QuerySql,
 } from '../type/index.js';
 import { entityName } from '../util/object.util.js';
-import {
-  asWhere,
-  bindContext,
-  boundTransitions,
-  type ContextRead,
-  POLICY_OPS,
-  movesRefused,
-  POLICY_SIDES,
-  policiesOf,
-  project,
-} from '../util/policy.util.js';
-import { assertPoliciesEnd } from '../util/policyGraph.util.js';
 import { sql } from '../util/sql.js';
 import { ownedName } from '../util/sql.util.js';
 import { written } from '../util/triggerWrite.js';

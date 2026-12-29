@@ -4,7 +4,7 @@
  * `sortOf` carry the key instead. Type-checked by `bun run ts` only.
  */
 import { keyOf } from '../entity/index.js';
-import { sortOf } from '../util/index.js';
+import { sortOf } from '../query/where.js';
 import type { FieldKeyOf, KeyMap, Querier, QuerySortMap, Type } from './index.js';
 
 class Author {

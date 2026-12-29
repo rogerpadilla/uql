@@ -1,7 +1,8 @@
 import { getMeta } from '../../entity/index.js';
+import { isToManyRelation } from '../../query/relationQuery.js';
 import { canonicalToTypeScript, resolveColumnCanonicalType } from '../../schema/canonicalType.js';
 import type { FieldMeta, RelationMeta, AbstractType } from '../../type/index.js';
-import { declaresNotNull, definedEntries, isToManyRelation, upperFirst } from '../../util/index.js';
+import { declaresNotNull, definedEntries, upperFirst } from '../../util/index.js';
 import { propertyKey, typeNames } from './sourceLiteral.js';
 
 /**

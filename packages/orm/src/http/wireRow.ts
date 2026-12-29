@@ -1,5 +1,5 @@
-import { isGroupOp, mapCompared } from '../dialect/operators.js';
 import { aggregatedFieldOf, fieldCodecOf, getMeta, valueFieldOf } from '../entity/metadata/definition.js';
+import { isGroupOp, mapCompared } from '../query/operators.js';
 import type { EntityMeta, FieldMeta } from '../type/index.js';
 import { decodeDate } from '../util/date.js';
 import { columnFamily, subqueryAggregateOf } from '../util/field.util.js';

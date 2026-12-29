@@ -4,8 +4,8 @@ import { renderPolicies } from '../migrate/policySql.js';
 import { PostgresDialect } from '../postgres/postgresDialect.js';
 import { SqliteDialect } from '../sqlite/sqliteDialect.js';
 import type { Type } from '../type/index.js';
-import { readBack } from './policyGraph.util.js';
-import { refs, sql } from './sql.js';
+import { refs, sql } from '../util/sql.js';
+import { readBack } from './policyGraph.js';
 
 @Entity()
 class Team {

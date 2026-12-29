@@ -1,4 +1,22 @@
-import { readsBeyondRow } from '../../dialect/whereReads.js';
+import {
+  contextKeys,
+  EVERY_ROW_POLICY,
+  POLICY_CONTEXT_KEY,
+  POLICY_OPS,
+  pairsRows,
+  POLICY_SIDES,
+  policyMeta,
+  TENANT_POLICY,
+  tenantPolicy,
+  isRowSide,
+  sidesOf,
+  transitionsOf,
+} from '../../query/policy.js';
+import { holdsForeignKey, isToManyRelation } from '../../query/relationQuery.js';
+import { findVectorIndex, fulltextWeights } from '../../query/search.js';
+import { whereWith } from '../../query/where.js';
+import { readsBeyondRow } from '../../query/whereReads.js';
+import { isCascadable } from '../../query/writtenRow.js';
 import {
   type CheckOptions,
   type Column,
@@ -73,37 +91,17 @@ import {
 } from '../../util/field.util.js';
 import {
   fieldOptionConflict,
-  findVectorIndex,
   valueTypesOf,
   hasKeys,
-  holdsForeignKey,
-  isCascadable,
-  isToManyRelation,
   indexRefs,
   memberRefs,
-  fulltextWeights,
   normalizeIndexColumn,
   definedEntries,
   isRecord,
   isPlainObject,
-  whereWith,
   type FieldCodec,
   resolveCodec,
 } from '../../util/index.js';
-import {
-  contextKeys,
-  EVERY_ROW_POLICY,
-  POLICY_CONTEXT_KEY,
-  POLICY_OPS,
-  pairsRows,
-  POLICY_SIDES,
-  policyMeta,
-  TENANT_POLICY,
-  tenantPolicy,
-  isRowSide,
-  sidesOf,
-  transitionsOf,
-} from '../../util/policy.util.js';
 import { UqlUsageError } from '../../util/uqlError.js';
 import { type MemberRegistrations, ownRegistrations } from '../decorator/bag.js';
 import type { ViewSources } from './columnShape.js';

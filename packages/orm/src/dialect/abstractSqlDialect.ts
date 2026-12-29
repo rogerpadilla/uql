@@ -2,6 +2,20 @@ import { underNoCaller } from '../context/context.js';
 import { getMeta } from '../entity/index.js';
 import { generatedKeyOf, type KeyedRow, soleId, codecOf } from '../entity/metadata/definition.js';
 import { findField, materializedView } from '../entity/metadata/lookup.js';
+import { deletionOf } from '../query/filters.js';
+import { isJsonUpdateOp } from '../query/jsonUpdate.js';
+import { namesRows } from '../query/operators.js';
+import { assertNoUndefined, assertWhere, keySet } from '../query/where.js';
+import {
+  fillOnFields,
+  type WriteScope,
+  foundRowAssigned,
+  keepsFoundRow,
+  filterFieldKeys,
+  getInsertFieldKeys,
+  fieldUpdateOf,
+  isFieldUpdateOp,
+} from '../query/writtenRow.js';
 import {
   type IdKey,
   type EntityMeta,
@@ -31,32 +45,10 @@ import {
   renderSql,
 } from '../type/index.js';
 import { fieldKeys, isDatabaseWritten, lacksValueOnInsert } from '../util/field.util.js';
-import {
-  RETURNED_ID,
-  assertNoUndefined,
-  assertWhere,
-  definedEntries,
-  fillOnFields,
-  hasTriggers,
-  type WriteScope,
-  foundRowAssigned,
-  keepsFoundRow,
-  filterFieldKeys,
-  getInsertFieldKeys,
-  getKeys,
-  deletionOf,
-  keySet,
-  columnFamily,
-  fieldUpdateOf,
-  isFieldUpdateOp,
-  isJsonUpdateOp,
-  sql,
-  columnRef,
-} from '../util/index.js';
+import { RETURNED_ID, definedEntries, hasTriggers, getKeys, columnFamily, sql, columnRef } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import type { FieldCodec } from '../util/valueCodec.js';
 import { VIEW_ROWS_ALIAS } from './aliases.js';
-import { namesRows } from './operators.js';
 import { SqlQueryContext } from './queryContext.js';
 import { type SelectTerm, ReadSqlDialect } from './readSqlDialect.js';
 

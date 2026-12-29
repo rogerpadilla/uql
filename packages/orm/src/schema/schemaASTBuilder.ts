@@ -1,5 +1,6 @@
 import { foreignKeysOf, getMeta } from '../entity/metadata/definition.js';
 import { fieldOf, findField } from '../entity/metadata/lookup.js';
+import { fulltextWeights, textWeightSteps } from '../query/search.js';
 import type {
   IndexEntry,
   EntityIndexMeta,
@@ -13,7 +14,6 @@ import { declaredIndexes, enumCheck, ownedCheck, renderIndex } from '../util/ddl
 import { isInlinedExpression } from '../util/field.util.js';
 import { entryColumn, entryColumns, renamedEntry } from '../util/indexEntry.util.js';
 import { definedEntries } from '../util/object.util.js';
-import { fulltextWeights, textWeightSteps } from '../util/search.util.js';
 import { derivedForeignKeyName, derivedIndexName } from '../util/sql.util.js';
 import { declaredColumn } from './declaredColumn.js';
 import { lookupColumns } from './indexColumns.js';

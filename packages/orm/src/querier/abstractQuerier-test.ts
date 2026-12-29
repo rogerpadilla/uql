@@ -2,6 +2,7 @@ import { expect } from 'vitest';
 import { withContext } from '../context/context.js';
 import type { AbstractDialect } from '../dialect/index.js';
 import { createApi } from '../http/api.js';
+import { withDeleted } from '../query/filters.js';
 import {
   anyUuid,
   assertDefined,
@@ -63,7 +64,7 @@ import type {
   QueryWhere,
   Type,
 } from '../type/index.js';
-import { refs, withDeleted } from '../util/index.js';
+import { refs } from '../util/index.js';
 import { chunk } from '../util/object.util.js';
 import { UqlOptimisticLockError, UqlUsageError } from '../util/uqlError.js';
 import { queryErrorKind } from './queryError.js';

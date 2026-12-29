@@ -1,10 +1,26 @@
 import { getContext, underNoCaller } from '../context/context.js';
 import type { AbstractDialect } from '../dialect/abstractDialect.js';
 import { SAVEPOINT_PREFIX } from '../dialect/aliases.js';
-import { namesRows } from '../dialect/operators.js';
 import { getMeta, idOf, namesEvery, namesKey, relationOf } from '../entity/index.js';
 import { type KeyedRow, soleId, whyReadOnly } from '../entity/metadata/definition.js';
 import { assertOwnRows } from '../entity/metadata/lookup.js';
+import { normalizeScalarFieldSelection, isPagedQuery } from '../query/clauses.js';
+import { withDeleted, accessOf, deletionOf } from '../query/filters.js';
+import { namesRows } from '../query/operators.js';
+import { asWhere, policyWhere } from '../query/policy.js';
+import {
+  childrenExcept,
+  childrenOf,
+  getRelationRequestSummary,
+  keyJoins,
+  parentJoins,
+  pointAt,
+  parseRelationAtKey,
+  targetJoins,
+  holdsForeignKey,
+} from '../query/relationQuery.js';
+import { idOnlyQuery, keySet, whereAnd, whereIds, whereKeysIn, whereWith } from '../query/where.js';
+import { fillOnFields, foundRowAssigned, keepsFoundRow, cascadingRelations } from '../query/writtenRow.js';
 import type {
   EntityAccess,
   BooleanLike,
@@ -51,46 +67,21 @@ import type {
 } from '../type/index.js';
 import { parseQueryLock, DELETING, SETTLED } from '../type/index.js';
 import {
-  childrenExcept,
-  childrenOf,
   chunk,
   clone,
   entityName,
-  fillOnFields,
   getKeys,
-  accessOf,
-  deletionOf,
   hasKeys,
-  getRelationRequestSummary,
-  idOnlyQuery,
-  keyJoins,
-  keySet,
-  isPagedQuery,
   isScalarId,
   LoggerWrapper,
-  normalizeScalarFieldSelection,
-  parentJoins,
-  pointAt,
   queryLoggerFor,
-  parseRelationAtKey,
   rowKey,
   runHooks,
   someKey,
-  targetJoins,
-  foundRowAssigned,
-  keepsFoundRow,
-  whereAnd,
-  whereIds,
-  whereKeysIn,
-  whereWith,
-  withDeleted,
-  cascadingRelations,
   isClass,
   defaultReadKeys,
-  holdsForeignKey,
   noop,
 } from '../util/index.js';
-import { asWhere, policyWhere } from '../util/policy.util.js';
 import { UqlOptimisticLockError, UqlSecurityError, UqlUsageError } from '../util/uqlError.js';
 import { guardRows } from './guardWrite.js';
 import { AS_STORED, heldTransitions, type HeldWrite, heldWrite } from './heldWrite.js';

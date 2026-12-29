@@ -8,6 +8,7 @@ import { renderIndexDefinition } from '../migrate/generator/definitionToNode.js'
 import { indexNodeToSchema } from '../migrate/generator/indexNodeToSchema.js';
 import { assertIndexPredicate, refusedIndexPredicate } from '../migrate/indexPredicate.js';
 import { sides } from '../migrate/schemaChange.js';
+import { findVectorIndex, fulltextConfig, fulltextWeights, indexedDistance } from '../query/search.js';
 import { indexChanges } from '../schema/indexDifferences.js';
 import type { IndexType, TableNode } from '../schema/types.js';
 import {
@@ -28,7 +29,6 @@ import { indexDistance, unsupportedVectorMetric } from '../type/vector.js';
 import { declaredIndexes, renderIndex, sortedEnum } from '../util/ddlExpression.util.js';
 import { entryKeys, entryModifiers, renamedEntry } from '../util/indexEntry.util.js';
 import { definedEntries, hasKeys } from '../util/object.util.js';
-import { findVectorIndex, fulltextConfig, fulltextWeights, indexedDistance } from '../util/search.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { type MongoIndexKey, type MongoValidator, serializeMongoCommand, validatorCheck } from './mongoCommand.js';
 import { MongoDialect } from './mongoDialect.js';

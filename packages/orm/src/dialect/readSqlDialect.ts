@@ -1,6 +1,61 @@
 import { fieldOf, getMeta, relationOf } from '../entity/index.js';
 import { valueFieldOf, fieldCodecOf, aggregatedFieldOf } from '../entity/metadata/definition.js';
 import { queriedView } from '../entity/metadata/lookup.js';
+import { type ParsedGroupEntry, parseGroupMap, throwUnknownAggregateColumn } from '../query/aggregate.js';
+import {
+  isSelectList,
+  assertNonNegativeInteger,
+  emptySelect,
+  normalizeScalarFieldSelection,
+  parseRelationSize,
+} from '../query/clauses.js';
+import {
+  GROUP_OPS,
+  isOrderedOp,
+  isVectorQuery,
+  mapCompared,
+  ORDERED_OPS,
+  VECTOR_QUERY_KEY_SET,
+  whereOperators,
+} from '../query/operators.js';
+import {
+  groupPathField,
+  NO_JOINS,
+  type QueryJoins,
+  type QuerySortOptions,
+  aggregateCodecs,
+  aggregateColumnField,
+  resolveGroupJoins,
+  resolveQueryJoins,
+} from '../query/queryJoins.js';
+import {
+  getRelationRequestSummary,
+  countedRelations,
+  type KeyJoin,
+  parentJoins,
+  targetJoins,
+  parseRelationAtKey,
+  populatesRelations,
+} from '../query/relationQuery.js';
+import {
+  fulltextIndexOver,
+  fulltextWeights,
+  isVectorSearch,
+  rankedTextSearch,
+  textSearchFields,
+  textSortOf,
+  textWeightSteps,
+} from '../query/search.js';
+import {
+  type ColumnMember,
+  type MemberSortStep,
+  sortAggregateName,
+  sortSteps,
+  projectedAliases,
+  ranksByVector,
+} from '../query/sortStep.js';
+import { assertNoUndefined, idOnlyQuery, whereAnd, parseSortDirection, type SortDirection } from '../query/where.js';
+import { whereTerm } from '../query/whereTerm.js';
 import {
   type AggregateCall,
   type ColumnFamily,
@@ -46,41 +101,14 @@ import {
 } from '../type/index.js';
 import { AGGREGATE_OPS, aggregateOwnAnswer, isExactDecimal } from '../util/field.util.js';
 import {
-  isSelectList,
-  assertNonNegativeInteger,
-  assertNoUndefined,
   getKeys,
-  getRelationRequestSummary,
   hasKeys,
-  idOnlyQuery,
-  whereAnd,
   columnFamily,
   fieldFamily,
-  countedRelations,
-  fulltextIndexOver,
-  fulltextWeights,
   isPlainObject,
-  isVectorSearch,
-  type KeyJoin,
-  emptySelect,
-  normalizeScalarFieldSelection,
-  parentJoins,
-  rankedTextSearch,
-  targetJoins,
-  textSearchFields,
-  textSortOf,
-  textWeightSteps,
-  type ParsedGroupEntry,
-  parseGroupMap,
-  parseRelationAtKey,
-  parseRelationSize,
-  parseSortDirection,
-  populatesRelations,
-  type SortDirection,
   subqueryAggregateOf,
   sql,
   columnRef,
-  throwUnknownAggregateColumn,
 } from '../util/index.js';
 import { kindOf, UqlUsageError } from '../util/uqlError.js';
 import type { FieldCodec } from '../util/valueCodec.js';
@@ -93,36 +121,8 @@ import {
 } from './aliases.js';
 import { type Decoder, DECODERS, type HydrateKind } from './hydrateColumn.js';
 import { orRefuse, JsonSqlDialect } from './jsonSqlDialect.js';
-import {
-  GROUP_OPS,
-  isOrderedOp,
-  isVectorQuery,
-  mapCompared,
-  ORDERED_OPS,
-  VECTOR_QUERY_KEY_SET,
-  whereOperators,
-} from './operators.js';
-import {
-  groupPathField,
-  NO_JOINS,
-  type QueryJoins,
-  type QuerySortOptions,
-  aggregateCodecs,
-  aggregateColumnField,
-  resolveGroupJoins,
-  resolveQueryJoins,
-} from './queryJoins.js';
-import {
-  type ColumnMember,
-  type MemberSortStep,
-  sortAggregateName,
-  sortSteps,
-  projectedAliases,
-  ranksByVector,
-} from './sortStep.js';
 import { conjunction, chain } from './syntaxSqlDialect.js';
 import { resolveVectorCast } from './vectorCast.js';
-import { whereTerm } from './whereTerm.js';
 
 /** A column's decoder: its family's decode, then the value type's `from` where it has one. */
 function composeDecoder(kind: HydrateKind | undefined, codec: FieldCodec | undefined): Decoder | undefined {

@@ -13,8 +13,8 @@ import type {
   QueryWhere,
   QueryWhereArray,
 } from '../type/index.js';
-import { entityName, getKeys, isPlainObject, isScalarId } from './object.util.js';
-import { UqlUsageError } from './uqlError.js';
+import { entityName, getKeys, isPlainObject, isScalarId } from '../util/object.util.js';
+import { UqlUsageError } from '../util/uqlError.js';
 
 /**
  * Maps each of `keys` to `true`, the shape of a `$select` or conflict keys. This and the builders below hold

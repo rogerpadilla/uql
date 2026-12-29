@@ -1,3 +1,4 @@
+import { isContextRef } from '../query/contextRefs.js';
 import type { ForeignKeyAction } from '../schema/types.js';
 import {
   COLUMN_OPTIONS,
@@ -13,7 +14,6 @@ import {
   type VectorDistance,
   type Wire,
 } from '../type/index.js';
-import { isContextRef } from '../util/contextRefs.js';
 import { UqlUsageError } from '../util/uqlError.js';
 
 /**

@@ -1,5 +1,5 @@
 import type { ContextKeyRef, ContextRefs } from '../type/index.js';
-import { isPlainObject, soleEntry } from './object.util.js';
+import { isPlainObject, soleEntry } from '../util/object.util.js';
 
 /**
  * The context's keys as a policy reads them, each `{ $context: key }`, typed by `UqlContext`:

@@ -13,6 +13,18 @@ import {
   TEXT_SCORE_ALIAS,
   NEAREST_DISTANCE_ALIAS,
 } from '../dialect/aliases.js';
+import { assertSoleId, fieldOf, getMeta, relationOf, soleIdOf } from '../entity/index.js';
+import { codecOf, fieldCodecOf, referenceKeys } from '../entity/metadata/definition.js';
+import { materializedView, queriedView, findField, findMember, findRelation } from '../entity/metadata/lookup.js';
+import { assertAggregateColumns, type ParsedGroupEntry, parseGroupMap } from '../query/aggregate.js';
+import {
+  isSelectList,
+  assertNonNegativeInteger,
+  isJsonObject,
+  normalizeScalarFieldSelection,
+  parseRelationSize,
+} from '../query/clauses.js';
+import { foldJson, type JsonArrayWrites, type JsonWrites, writesKeys, isJsonUpdateOp } from '../query/jsonUpdate.js';
 import {
   betweenBounds,
   inOperands,
@@ -22,7 +34,7 @@ import {
   likeRegex,
   whereOperators,
   sizeComparisons,
-} from '../dialect/operators.js';
+} from '../query/operators.js';
 import {
   aggregateCodecs,
   aggregateColumnField,
@@ -32,12 +44,29 @@ import {
   resolveGroupJoins,
   relationSortTerms,
   resolveQueryJoins,
-} from '../dialect/queryJoins.js';
-import { sortAggregateName, sortSteps } from '../dialect/sortStep.js';
-import { whereTerm } from '../dialect/whereTerm.js';
-import { assertSoleId, fieldOf, getMeta, relationOf, soleIdOf } from '../entity/index.js';
-import { codecOf, fieldCodecOf, referenceKeys } from '../entity/metadata/definition.js';
-import { materializedView, queriedView, findField, findMember, findRelation } from '../entity/metadata/lookup.js';
+} from '../query/queryJoins.js';
+import {
+  countedRelations,
+  holdsForeignKey,
+  getRelationRequestSummary,
+  parentJoins,
+  parseRelationAtKey,
+  targetJoins,
+  populatesRelations,
+} from '../query/relationQuery.js';
+import {
+  findVectorIndex,
+  findVectorSort,
+  rankedTextSearch,
+  textSortOf,
+  indexedDistance,
+  vectorDistanceOf,
+  vectorCandidates,
+} from '../query/search.js';
+import { sortAggregateName, sortSteps } from '../query/sortStep.js';
+import { assertNoUndefined, parseSortDirection, type SortDirection } from '../query/where.js';
+import { whereTerm } from '../query/whereTerm.js';
+import { fieldUpdateOf, fillOnFields, filterFieldKeys, isFieldUpdateOp } from '../query/writtenRow.js';
 import type {
   RelationAggregateOp,
   RelationAggregatePage,
@@ -73,54 +102,20 @@ import { ColumnRef, QuerySql, REF_ENTITY, REF_KEY } from '../type/querySql.js';
 import {
   subqueryAggregateOf,
   AGGREGATE_OPS,
-  isSelectList,
-  assertAggregateColumns,
-  assertNoUndefined,
-  assertNonNegativeInteger,
   type CallbackKey,
   columnFamily,
-  countedRelations,
   entityName,
-  fieldUpdateOf,
   fieldKeys,
-  fillOnFields,
-  filterFieldKeys,
   omittedValue,
-  findVectorIndex,
-  findVectorSort,
   definedEntries,
   getKeys,
-  holdsForeignKey,
   jsonPathKeys,
-  getRelationRequestSummary,
   hasKeys,
-  isFieldUpdateOp,
-  isJsonObject,
-  foldJson,
-  type JsonArrayWrites,
-  type JsonWrites,
-  writesKeys,
-  isJsonUpdateOp,
   isPlainObject,
   isOperatorObject,
   isRecord,
   namedKeys,
-  normalizeScalarFieldSelection,
-  type ParsedGroupEntry,
-  parentJoins,
-  parseGroupMap,
-  parseRelationAtKey,
-  parseRelationSize,
-  parseSortDirection,
-  type SortDirection,
-  rankedTextSearch,
   someKey,
-  targetJoins,
-  textSortOf,
-  indexedDistance,
-  vectorDistanceOf,
-  vectorCandidates,
-  populatesRelations,
   cachedIn,
 } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';

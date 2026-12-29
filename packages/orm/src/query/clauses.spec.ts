@@ -12,26 +12,22 @@ import type {
   QueryWhere,
   StatementOptions,
 } from '../type/index.js';
-import { parseGroupMap } from './aggregate.util.js';
+import { sql } from '../util/sql.js';
+import { parseGroupMap } from './aggregate.js';
+import { isSelectList, normalizeScalarFieldSelection } from './clauses.js';
 import { $context } from './contextRefs.js';
+import { applyFilters, withDeleted, deletionOf, accessOf } from './filters.js';
+import { foldJson, writesKeys } from './jsonUpdate.js';
+import { findVectorIndex, fulltextWeights, textSearchFields } from './search.js';
 import {
-  applyFilters,
-  isSelectList,
   fillOnFields,
   filterFieldKeys,
   getFieldCallbackValue,
   insertShapeOf,
   isCascadable,
-  normalizeScalarFieldSelection,
-  deletionOf,
-  accessOf,
   foundRowAssigned,
   keepsFoundRow,
-} from './dialect.util.js';
-import { withDeleted } from './filters.util.js';
-import { foldJson, writesKeys } from './jsonUpdate.util.js';
-import { findVectorIndex, fulltextWeights, textSearchFields } from './search.util.js';
-import { sql } from './sql.js';
+} from './writtenRow.js';
 
 @Entity({
   filters: {

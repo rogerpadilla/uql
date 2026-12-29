@@ -1,4 +1,7 @@
 import { findField, findRelation } from '../entity/metadata/lookup.js';
+import { isSelectList, normalizeScalarFieldSelection } from '../query/clauses.js';
+import { isVectorSearch } from '../query/search.js';
+import { keySet, parseSortDirection, sortOf, whereAnd, whereAnyOf, whereWith } from '../query/where.js';
 import type {
   CursorPage,
   EntityMeta,
@@ -10,11 +13,8 @@ import type {
 } from '../type/index.js';
 import { DATE_PRECISION } from '../util/date.js';
 import { declaredIndexes } from '../util/ddlExpression.util.js';
-import { isSelectList, normalizeScalarFieldSelection } from '../util/dialect.util.js';
 import { subqueryAggregateOf, declaresNotNull, fieldFamily } from '../util/field.util.js';
 import { entityName, getKeys } from '../util/object.util.js';
-import { keySet, parseSortDirection, sortOf, whereAnd, whereAnyOf, whereWith } from '../util/query.util.js';
-import { isVectorSearch } from '../util/search.util.js';
 import { fnv1a } from '../util/string.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { type CursorKey, mintCursor, readCursor } from './cursor.js';

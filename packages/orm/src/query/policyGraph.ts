@@ -1,10 +1,10 @@
-import { GROUP_OPS, isGroupOp } from '../dialect/operators.js';
-import { someRead, type WhereRead } from '../dialect/whereReads.js';
 import { getMeta } from '../entity/metadata/definition.js';
 import { queriedView } from '../entity/metadata/lookup.js';
 import type { AbstractType, EntityMeta } from '../type/index.js';
-import { cachedIn, entityName, someNestedKey } from './object.util.js';
-import { UqlUsageError } from './uqlError.js';
+import { cachedIn, entityName, someNestedKey } from '../util/object.util.js';
+import { UqlUsageError } from '../util/uqlError.js';
+import { GROUP_OPS, isGroupOp } from './operators.js';
+import { someRead, type WhereRead } from './whereReads.js';
 
 /** What a read of an entity's rows is held to beside what a query asks of them: its filters and policies, as predicates. */
 export type ScopeOf = <E>(meta: EntityMeta<E>) => readonly unknown[];

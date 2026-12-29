@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { withContext } from '../context/context.js';
 import { Entity, f, Field, getMeta, ManyToOne, OneToMany } from '../entity/index.js';
+import { sql } from '../util/sql.js';
 import { $context } from './contextRefs.js';
 import {
   bindContext,
@@ -14,8 +15,7 @@ import {
   policyTransitions,
   policyWhere,
   unsettled,
-} from './policy.util.js';
-import { sql } from './sql.js';
+} from './policy.js';
 
 @Entity()
 class Member {

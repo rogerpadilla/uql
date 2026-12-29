@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { Entity, f, Field, getMeta } from '../entity/index.js';
 import { PostgresDialect } from '../postgres/postgresDialect.js';
+import { $context } from '../query/contextRefs.js';
 import type { PolicySchema, TableNode } from '../schema/types.js';
 import { assertDefined } from '../test/index.js';
 import type { Type } from '../type/index.js';
-import { $context } from '../util/contextRefs.js';
 import { policyTriggers, renderPolicies } from './policySql.js';
 import { reverseDiff } from './schemaChange.js';
 import { SqlSchemaGenerator } from './schemaGenerator.js';

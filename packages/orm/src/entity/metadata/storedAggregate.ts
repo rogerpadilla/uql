@@ -1,9 +1,9 @@
-import { fieldsRead } from '../../dialect/whereReads.js';
+import { mergeFilters } from '../../query/filters.js';
+import { readsContext } from '../../query/policy.js';
+import { parentJoins } from '../../query/relationQuery.js';
+import { fieldsRead } from '../../query/whereReads.js';
 import type { EntityMeta, FieldOptions, QueryWhere, StoredAggregateMeta } from '../../type/index.js';
 import { AGGREGATE_OPS, isDatabaseWritten, storedAggregateOf } from '../../util/field.util.js';
-import { mergeFilters } from '../../util/filters.util.js';
-import { readsContext } from '../../util/policy.util.js';
-import { parentJoins } from '../../util/relationQuery.util.js';
 import { UqlUsageError } from '../../util/uqlError.js';
 import { relationAggregateShape, type ViewSources } from './columnShape.js';
 import { fieldOf, relationOf } from './lookup.js';

@@ -4,7 +4,7 @@
  */
 import { expectTypeOf } from 'vitest';
 import { defineEntity, Entity, f, Field } from '../entity/index.js';
-import type { ColumnValueOf, Querier, QueryWhere } from '../type/index.js';
+import type { ColumnValueOf, Querier, QueryWhere } from './index.js';
 
 class Day {
   constructor(readonly iso: string) {}

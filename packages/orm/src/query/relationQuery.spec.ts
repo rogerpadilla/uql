@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getMeta } from '../entity/index.js';
 import { User } from '../test/entityMock.js';
 import type { QueryPopulate } from '../type/index.js';
+import { sql } from '../util/sql.js';
 import {
   childrenExcept,
   childrenOf,
@@ -14,8 +15,7 @@ import {
   pointAt,
   populatesRelations,
   targetJoins,
-} from './relationQuery.util.js';
-import { sql } from './sql.js';
+} from './relationQuery.js';
 
 /** `/http` parses a populate out of client JSON, so a key the types would refuse can still arrive. */
 it('should pass over a relation populated false', () => {

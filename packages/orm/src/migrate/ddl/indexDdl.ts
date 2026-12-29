@@ -1,5 +1,6 @@
 import type { AbstractSqlDialect } from '../../dialect/abstractSqlDialect.js';
 import { jsonTypeMode } from '../../dialect/jsonSql.js';
+import { fulltextConfig } from '../../query/search.js';
 import {
   type EngineName,
   INDEX_FEATURE_LABELS,
@@ -8,7 +9,7 @@ import {
   type IndexSchema,
 } from '../../type/index.js';
 import { indexDistance, unsupportedVectorMetric } from '../../type/vector.js';
-import { fulltextConfig, getKeys } from '../../util/index.js';
+import { getKeys } from '../../util/index.js';
 import { type JsonIndexRead, jsonIndexRead, storedColumns } from '../../util/indexEntry.util.js';
 import { UqlUsageError } from '../../util/uqlError.js';
 import { INDEX_CAPABILITIES, type IndexCapabilities } from './indexCapabilities.js';

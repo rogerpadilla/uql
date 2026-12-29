@@ -9,11 +9,11 @@ import {
   REF_KEY,
   type RelationMeta,
 } from '../type/index.js';
-import { parseRelationSize } from '../util/dialect.util.js';
 import { isInlinedExpression, subqueryAggregateOf } from '../util/field.util.js';
 import { isPlainObject } from '../util/object.util.js';
-import { isRowSide } from '../util/policy.util.js';
+import { parseRelationSize } from './clauses.js';
 import { groupClauses, isGroupOp } from './operators.js';
+import { isRowSide } from './policy.js';
 
 /**
  * One thing a predicate reads: a field of its row, a relation with what it asks of its rows, SQL, or fields it does not

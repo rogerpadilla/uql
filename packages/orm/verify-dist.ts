@@ -202,12 +202,12 @@ function checkPeerReach(): void {
 const BUDGETS: Record<string, number> = {
   // The root is decorators, the column builders, types and helpers: no querier or dialect is reachable from it.
   // `defineView` derives a view's columns off its query (`viewColumns.ts`), which only it reaches; `tenant()` refuses a non-ref key.
-  // A stored aggregate is typed and refused as its entity resolves (`storedAggregate.ts`, `filters.util.ts`).
+  // A stored aggregate is typed and refused as its entity resolves (`storedAggregate.ts`, `filters.ts`).
   // A value type resolves its codec as its field registers (`valueCodec.ts`), with the text each column kind takes.
   // What a predicate reads is one walk (`whereReads.ts`), which a stored aggregate's filter goes through too.
   '.': 19_600,
   // It carries the root, a stored aggregate's metadata included, and the value-type codec each edge applies.
-  // Its querier reads written rows back against their policies (`heldWrite.ts`, `policyGraph.util.ts`, `whereReads.ts`).
+  // Its querier reads written rows back against their policies (`heldWrite.ts`, `policyGraph.ts`, `whereReads.ts`).
   './postgres': 61_900,
   // The migrator fills a new materialized view after creating its table (`viewFills`), and generates the triggers
   // keeping a stored aggregate (`generatedTriggers.ts`), and the names `generate:from-db` settles (`sourceLiteral.ts`,

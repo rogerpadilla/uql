@@ -1,7 +1,7 @@
 import { type AggregateCall, type QueryAggMap, type QueryGroupMap, resolveAggregateOp } from '../type/index.js';
-import { getKeys, hasKeys, isRecord, namedKeys } from './object.util.js';
-import { assertNoUndefined } from './query.util.js';
-import { UqlUsageError } from './uqlError.js';
+import { getKeys, hasKeys, isRecord, namedKeys } from '../util/object.util.js';
+import { UqlUsageError } from '../util/uqlError.js';
+import { assertNoUndefined } from './where.js';
 
 /**
  * Parsed entry from a `$group` map - either a raw group key or an aggregate function call.

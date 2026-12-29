@@ -15,20 +15,13 @@ import type {
   AbstractType,
 } from '../type/index.js';
 import { aggregatedColumn, keepsColumn } from '../util/field.util.js';
-import {
-  getKeys,
-  getRelationRequestSummary,
-  hasKeys,
-  isRecord,
-  isToManyRelation,
-  isVectorSearch,
-  parseRelationAtKey,
-  type ParsedGroupEntry,
-  parseRelationSize,
-  parseSortByCount,
-} from '../util/index.js';
+import { getKeys, hasKeys, isRecord } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import type { FieldCodec } from '../util/valueCodec.js';
+import type { ParsedGroupEntry } from './aggregate.js';
+import { parseRelationSize, parseSortByCount } from './clauses.js';
+import { getRelationRequestSummary, isToManyRelation, parseRelationAtKey } from './relationQuery.js';
+import { isVectorSearch } from './search.js';
 
 /**
  * One relation a statement joins, keyed by the alias its columns are addressed by (`tax`,

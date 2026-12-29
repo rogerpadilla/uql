@@ -4,6 +4,8 @@ import type { AbstractSqlDialect } from '../dialect/index.js';
 import type { SelectTerm } from '../dialect/readSqlDialect.js';
 import { getMeta } from '../entity/index.js';
 import { generatedKeyOf, idOf, namesKey, soleId } from '../entity/metadata/definition.js';
+import { contextEntries, nextBinding, NOTHING_BOUND, roleOf, unsettled } from '../query/policy.js';
+import { getInsertFieldKeys, insertShapeOf } from '../query/writtenRow.js';
 import type {
   QueryContext,
   EntityData,
@@ -31,17 +33,7 @@ import type {
   ReportedWrite,
 } from '../type/index.js';
 import { QuerySql } from '../type/querySql.js';
-import {
-  buildUpdateResult,
-  cachedIn,
-  chunk,
-  clone,
-  getInsertFieldKeys,
-  insertShapeOf,
-  getKeys,
-  rowKey,
-} from '../util/index.js';
-import { contextEntries, nextBinding, NOTHING_BOUND, roleOf, unsettled } from '../util/policy.util.js';
+import { buildUpdateResult, cachedIn, chunk, clone, getKeys, rowKey } from '../util/index.js';
 import { sql, statementOf } from '../util/sql.js';
 import type { SqlExecution } from '../util/sql.util.js';
 import { UqlUsageError } from '../util/uqlError.js';

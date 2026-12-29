@@ -20,6 +20,7 @@ import {
   OneToMany,
 } from '../entity/index.js';
 import { SnakeCaseNamingStrategy } from '../namingStrategy/snakeCaseNamingStrategy.js';
+import { $context } from '../query/contextRefs.js';
 import {
   Company,
   createSpec,
@@ -48,7 +49,6 @@ import {
   type QueryWhere,
   type AbstractType,
 } from '../type/index.js';
-import { $context } from '../util/contextRefs.js';
 import { refs, sql } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { MongoDialect } from './mongoDialect.js';

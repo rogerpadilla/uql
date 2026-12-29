@@ -16,8 +16,10 @@ import { type CarriedFields, type RelationRows, type SelectTerm, relationTermKey
 import { ANSI_SQL_VALUES, isolationSetBefore } from '../dialect/syntaxSqlDialect.js';
 import { getMeta } from '../entity/index.js';
 import { generatedKeyOf, type KeyedRow, soleId } from '../entity/metadata/definition.js';
+import { assertNonNegativeInteger } from '../query/clauses.js';
+import { keySet } from '../query/where.js';
 import { canonicalToSql, resolveColumnCanonicalType } from '../schema/canonicalType.js';
-import { QuerySql } from '../type/index.js';
+import { QuerySql, parseQueryLock } from '../type/index.js';
 import type {
   FieldKey,
   ReportedWrite,
@@ -37,10 +39,9 @@ import type {
   VectorMetric,
   TransactionOptions,
 } from '../type/index.js';
-import { parseQueryLock } from '../type/index.js';
 import { bytesToHex } from '../util/bytes.js';
 import { isExactDecimal, isInlinedExpression, jsonPathKeys } from '../util/field.util.js';
-import { assertNonNegativeInteger, definedEntries, isPlainObject, keySet, RETURNED_ID } from '../util/index.js';
+import { definedEntries, isPlainObject, RETURNED_ID } from '../util/index.js';
 import { escapeSingleQuotes } from '../util/sqlLiteral.js';
 import { UqlUsageError } from '../util/uqlError.js';
 

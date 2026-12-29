@@ -1,4 +1,5 @@
 import { getMeta } from '../entity/index.js';
+import { assertNonNegativeInteger } from '../query/clauses.js';
 import type {
   EntityMeta,
   EntityWrite,
@@ -10,7 +11,7 @@ import type {
   TriggerRows,
   AbstractType,
 } from '../type/index.js';
-import { assertNonNegativeInteger, getKeys } from '../util/index.js';
+import { getKeys } from '../util/index.js';
 import { AbstractSqlDialect, type ConflictUpdate, fromRows } from './abstractSqlDialect.js';
 import { UPSERT_SOURCE_ALIAS } from './aliases.js';
 import { type SelectTerm } from './readSqlDialect.js';

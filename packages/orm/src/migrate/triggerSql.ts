@@ -1,5 +1,6 @@
 import type { AbstractSqlDialect } from '../dialect/index.js';
-import { groupClauses, isGroupOp } from '../dialect/operators.js';
+import { groupClauses, isGroupOp } from '../query/operators.js';
+import { isRowSide } from '../query/policy.js';
 import type { TriggerSchema } from '../schema/types.js';
 import {
   type EntityMeta,
@@ -17,7 +18,6 @@ import {
   type TriggerRows,
   TriggerWriteSql,
 } from '../type/index.js';
-import { isRowSide } from '../util/policy.util.js';
 import { rowRefs } from '../util/sql.js';
 import { ownedName, splitQualifiedName } from '../util/sql.util.js';
 import { escapeRegExp } from '../util/string.util.js';

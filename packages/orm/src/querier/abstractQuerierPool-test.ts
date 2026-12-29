@@ -1,9 +1,9 @@
 import { expect } from 'vitest';
 import type { AbstractDialect } from '../dialect/index.js';
-import { AbstractQuerier } from '../querier/index.js';
 import { type Spec, User } from '../test/index.js';
 import type { Querier } from '../type/index.js';
 import type { AbstractQuerierPool } from './abstractQuerierPool.js';
+import { AbstractQuerier } from './index.js';
 
 type AnyQuerierPool = AbstractQuerierPool<Querier, AbstractDialect>;
 

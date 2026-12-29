@@ -11,9 +11,12 @@ import type {
   UpdateFilter,
 } from 'mongodb';
 import { AGGREGATE_VALUE_ALIAS } from '../dialect/aliases.js';
-import { hasRequiredJoin } from '../dialect/queryJoins.js';
 import { getMeta, soleIdOf } from '../entity/index.js';
 import { AbstractQuerier } from '../querier/index.js';
+import { withDeleted, deletionOf } from '../query/filters.js';
+import { hasRequiredJoin } from '../query/queryJoins.js';
+import { foundRowWhere } from '../query/where.js';
+import { foundRowAssigned, keepsFoundRow } from '../query/writtenRow.js';
 import type {
   EntityData,
   EntityMeta,
@@ -34,16 +37,7 @@ import type {
   AbstractType,
   UpdatePayload,
 } from '../type/index.js';
-import {
-  clone,
-  deletionOf,
-  foundRowWhere,
-  foundRowAssigned,
-  keepsFoundRow,
-  hasKeys,
-  hasTriggers,
-  withDeleted,
-} from '../util/index.js';
+import { clone, hasKeys, hasTriggers } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
 
 import type { MongoDialect } from './mongoDialect.js';

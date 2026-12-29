@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { $context } from '../../query/contextRefs.js';
 import {
   Company,
   InventoryAdjustment,
@@ -25,7 +26,6 @@ import {
   idKey,
   versionKey,
 } from '../../type/index.js';
-import { $context } from '../../util/contextRefs.js';
 import { getKeys, sql } from '../../util/index.js';
 import { UqlUsageError } from '../../util/uqlError.js';
 import { AfterLoad, BeforeInsert, Computed, Entity, f, Field, ManyToMany, ManyToOne, OneToMany } from '../index.js';

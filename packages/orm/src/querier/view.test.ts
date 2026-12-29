@@ -4,8 +4,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { withContext } from '../context/context.js';
 import { defineEntity, defineView, f } from '../entity/index.js';
 import { Migrator } from '../migrate/migrator.js';
+import { $context } from '../query/contextRefs.js';
 import { sqlPools, syncedPool } from '../test/sqlPools.js';
-import { $context } from '../util/contextRefs.js';
 import { refs, sql, tableOf } from '../util/sql.js';
 
 const Item = defineEntity({

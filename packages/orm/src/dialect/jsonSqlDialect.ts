@@ -1,5 +1,8 @@
 import { getMeta } from '../entity/index.js';
 import { findField, type Member } from '../entity/metadata/lookup.js';
+import { isJsonObject } from '../query/clauses.js';
+import { foldJson, type JsonArrayWrites, writesKeys } from '../query/jsonUpdate.js';
+import { EQUALITY_OPS, inOperands, ORDERED_OPS, whereOperators } from '../query/operators.js';
 import {
   type EntityMeta,
   type FieldOptions,
@@ -16,18 +19,7 @@ import {
   type QueryWhereFieldOp,
 } from '../type/index.js';
 import { ancestorPaths, jsonPathKeys } from '../util/field.util.js';
-import {
-  hasKeys,
-  columnFamily,
-  isJsonObject,
-  isJsonScalar,
-  foldJson,
-  type JsonArrayWrites,
-  writesKeys,
-  isPlainObject,
-  isOperatorKey,
-  refOwner,
-} from '../util/index.js';
+import { hasKeys, columnFamily, isJsonScalar, isPlainObject, isOperatorKey, refOwner } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { JSON_ELEM_ALIAS, JSON_PULL_ALIAS } from './aliases.js';
 import {
@@ -47,7 +39,6 @@ import {
   type JsonSlot,
   unlessThen,
 } from './jsonSql.js';
-import { EQUALITY_OPS, inOperands, ORDERED_OPS, whereOperators } from './operators.js';
 import { conjunction, chain, SyntaxSqlDialect } from './syntaxSqlDialect.js';
 
 /**

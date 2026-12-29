@@ -1,5 +1,9 @@
 import { getMeta } from '../entity/metadata/definition.js';
 import { findMember, findRelation } from '../entity/metadata/lookup.js';
+import { holdsForeignKey } from '../query/relationQuery.js';
+import { textSearchFields } from '../query/search.js';
+import { keySet } from '../query/where.js';
+import { isCascadable } from '../query/writtenRow.js';
 import {
   type AbstractType,
   type EntityAccess,
@@ -10,11 +14,7 @@ import {
   SAVES,
   type Type,
 } from '../type/index.js';
-import { isCascadable } from '../util/dialect.util.js';
 import { isOperatorKey, isPlainObject, isRecord } from '../util/object.util.js';
-import { keySet } from '../util/query.util.js';
-import { holdsForeignKey } from '../util/relationQuery.util.js';
-import { textSearchFields } from '../util/search.util.js';
 import { UqlSecurityError, type UqlErrorPath, UqlUsageError } from '../util/uqlError.js';
 import { takes, unreadableFields } from '../util/wire.util.js';
 import { chain, type EntityMiddleware, isCallOf } from './apiCall.js';

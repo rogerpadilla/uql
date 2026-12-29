@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
+import { $context } from '../../query/contextRefs.js';
 import { untypedColumn } from '../../test/spec.util.js';
-import { $context } from '../../util/contextRefs.js';
 import { memberRefs, sql } from '../../util/sql.js';
 import { Computed, defineView, Entity, f, Field, getMeta, ManyToMany, OneToMany, removeEntity } from '../index.js';
 

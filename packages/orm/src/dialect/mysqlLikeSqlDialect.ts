@@ -1,4 +1,9 @@
 import { getMeta } from '../entity/index.js';
+import { namesRows } from '../query/operators.js';
+import { aggregatesRelations } from '../query/queryJoins.js';
+import { textSearchFields } from '../query/search.js';
+import { fieldsRead } from '../query/whereReads.js';
+import { keepsFoundRow, type WriteScope } from '../query/writtenRow.js';
 import type {
   FieldKey,
   EntityMeta,
@@ -18,18 +23,15 @@ import type {
   AbstractType,
   TransactionOptions,
 } from '../type/index.js';
-import { getKeys, keepsFoundRow, textSearchFields, type WriteScope } from '../util/index.js';
+import { getKeys } from '../util/index.js';
 import { escapeMysqlSqlLiteral } from '../util/sqlLiteral.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { AbstractSqlDialect, type ConflictUpdate } from './abstractSqlDialect.js';
 import { AGGREGATE_VALUE_ALIAS } from './aliases.js';
 import { BYTES_PREFIX } from './hydrateColumn.js';
 import { type JsonContainer, jsonPath, type JsonSlot, unlessThen } from './jsonSql.js';
-import { namesRows } from './operators.js';
-import { aggregatesRelations } from './queryJoins.js';
 import { type CarriedFields, type DerivedRelation, type RelationRows, type SelectTerm } from './readSqlDialect.js';
 import { ANSI_SQL_VALUES, isolationSetBefore } from './syntaxSqlDialect.js';
-import { fieldsRead } from './whereReads.js';
 
 /**
  * The largest `BIGINT UNSIGNED`: the row count MySQL's manual gives for "all rows from the offset on",

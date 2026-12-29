@@ -5,8 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withContext } from '../context/context.js';
 import { Computed, defineView, Entity, f, Field, ManyToOne, OneToMany } from '../entity/index.js';
 import { Migrator } from '../migrate/migrator.js';
+import { $context } from '../query/contextRefs.js';
 import { NodeSqliteQuerierPool } from '../sqlite/nodeSqliteQuerierPool.js';
-import { $context } from '../util/contextRefs.js';
 import { sql } from '../util/sql.js';
 import { queryErrorKind } from './queryError.js';
 

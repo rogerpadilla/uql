@@ -1,6 +1,11 @@
 import { otherRows, readsPastPolicies } from '../context/context.js';
 import { getMeta } from '../entity/index.js';
 import { assertOwnRows, fieldOf, findRelation } from '../entity/metadata/lookup.js';
+import { applyFilters, mergeFilters } from '../query/filters.js';
+import { conjunctParts, enforcementOf, type PolicyEnforcement } from '../query/policy.js';
+import { assertScopeEnds, readBack, type ScopeOf } from '../query/policyGraph.js';
+import { assertNoUndefined, assertWhere, whereAnd } from '../query/where.js';
+import { readsRelations } from '../query/whereReads.js';
 import type {
   DialectFeatures,
   DialectName,
@@ -17,16 +22,10 @@ import type {
   ContextRef,
 } from '../type/index.js';
 import { ENGINE_NAMES, type EngineName, PAST_POLICIES, parseQueryLock, SETTLED } from '../type/index.js';
-import { applyFilters } from '../util/dialect.util.js';
-import { mergeFilters } from '../util/filters.util.js';
 import { definedEntries, entityName } from '../util/index.js';
-import { conjunctParts, enforcementOf, type PolicyEnforcement } from '../util/policy.util.js';
-import { assertScopeEnds, readBack, type ScopeOf } from '../util/policyGraph.util.js';
-import { assertNoUndefined, assertWhere, whereAnd } from '../util/query.util.js';
 import { qualifyName } from '../util/sql.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { OWNED_PREFIX } from './aliases.js';
-import { readsRelations } from './whereReads.js';
 
 /**
  * Options for initializing a dialect.

@@ -11,6 +11,10 @@
 
 **Verified** by `shouldAnswerNoHostileCallByWhatItHides`, on every engine: 150 generated calls mix honest keys with hidden, misspelled and mistyped ones, and must answer the same whatever the hidden columns and other tenants' rows hold. So a hidden value that is only filtered or sorted by fails it as one returned does.
 
+## Where it lives
+
+`query/` holds the query language: operators, conditions, sorting, joins, projections, filters, policies, and what a write puts in a row. It reads the entity metadata and imports no dialect, querier or migration, so every engine, the HTTP API and the migrator read a query through the same code. `util/` holds what knows nothing of queries.
+
 ## The SQL dialect's layers
 
 Each reads only those below it, and an engine overrides any. They sit on `VectorSqlDialect`, which spells distances and tunes indexes.

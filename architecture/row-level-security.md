@@ -87,7 +87,7 @@ Every engine, unless the pool says otherwise.
 
 ## Proof
 
-- `policy.util.spec.ts`: the polarity of a missing key, the join of allows and musts, the update and delete scopes.
+- `policy.spec.ts`: the polarity of a missing key, the join of allows and musts, the update and delete scopes.
 - The shared querier suite on every engine: tenants, authors, a written row read back, transitions along and against a state machine, per row of an `updateMany`, reported, and on a soft delete, a soft delete checked as an update, a project read through its members, no context reaching no row.
 - `nativePolicy.test.ts` on Postgres and CockroachDB, as a role held to the policies: no drift after a sync, raw SQL holding a tenant to its rows and refused writing into another, a membership read through its table, a check refused by the database, a superuser refused under a context, a transition refused by the database and passed by the owner, a context run as the role it names and one naming a bypassing role refused, row-level security unforced by hand reported critical and forced again, and a table enabled by hand left enabled once uql's policy is gone.
 

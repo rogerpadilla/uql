@@ -4,12 +4,13 @@ import { reverseDiff } from '../migrate/schemaChange.js';
 import { SqlSchemaGenerator } from '../migrate/schemaGenerator.js';
 import { MySqlDialect } from '../mysql/mysqlDialect.js';
 import { PostgresDialect } from '../postgres/postgresDialect.js';
+import { whereIds } from '../query/where.js';
 import { SqliteDialect } from '../sqlite/sqliteDialect.js';
 import { SqliteQuerierPool } from '../sqlite/sqliteQuerierPool.js';
 import { assertDefined, Cohort } from '../test/index.js';
 import type { SchemaDiff, AbstractType } from '../type/index.js';
 import { idKey } from '../type/index.js';
-import { sql, whereIds } from '../util/index.js';
+import { sql } from '../util/index.js';
 
 @Entity()
 class Enrolment {

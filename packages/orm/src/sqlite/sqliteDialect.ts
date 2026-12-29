@@ -18,6 +18,7 @@ import {
   type SelectTerm,
 } from '../dialect/readSqlDialect.js';
 import { ANSI_SQL_VALUES } from '../dialect/syntaxSqlDialect.js';
+import { findVectorIndex, findVectorSort, textSearchFields, vectorCandidates } from '../query/search.js';
 import {
   type EntityMeta,
   type FieldMeta,
@@ -35,7 +36,6 @@ import {
 import { indexDistance, isVectorIndexType } from '../type/vector.js';
 import { declaredIndexName } from '../util/ddlExpression.util.js';
 import { isIntegerColumn } from '../util/field.util.js';
-import { findVectorIndex, findVectorSort, textSearchFields, vectorCandidates } from '../util/search.util.js';
 
 /**
  * An FTS5 query over `columns` for what a person typed: each word a quoted string, which FTS5 reads as a

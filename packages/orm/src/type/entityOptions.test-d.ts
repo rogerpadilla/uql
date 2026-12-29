@@ -3,8 +3,8 @@
  * mismatch is a compile error rather than a wrong column. Type-checked by `bun run ts` only.
  */
 import { Entity, f, Field, ManyToMany, ManyToOne, OneToMany, OneToOne } from '../entity/index.js';
-import type { FieldKey, Json, MethodKey, RelationKey, StandardSchemaV1 } from '../type/index.js';
 import { sql } from '../util/index.js';
+import type { FieldKey, Json, MethodKey, RelationKey, StandardSchemaV1 } from './index.js';
 
 declare function expectType<T>(value: T): void;
 

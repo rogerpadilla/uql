@@ -1,3 +1,5 @@
+import { contextSetting } from '../query/policy.js';
+import { fulltextConfig, fulltextIndexOver, hasVectorNear, textSearchFields } from '../query/search.js';
 import type { IndexType } from '../schema/types.js';
 import type { BoundStatement, SqlDialectName, SqlValues } from '../type/index.js';
 import {
@@ -16,8 +18,6 @@ import {
 } from '../type/index.js';
 import { isIntegerColumn, jsonPathKeys } from '../util/field.util.js';
 import { isPlainObject } from '../util/object.util.js';
-import { contextSetting } from '../util/policy.util.js';
-import { fulltextConfig, fulltextIndexOver, hasVectorNear, textSearchFields } from '../util/search.util.js';
 import { sql } from '../util/sql.js';
 import { escapePgSqlLiteral, PG_UTC, pgArrayText } from '../util/sqlLiteral.js';
 import type { DialectOptions } from './abstractDialect.js';

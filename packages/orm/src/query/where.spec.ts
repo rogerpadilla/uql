@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { Entity, f, Field, getMeta } from '../entity/index.js';
 import { User } from '../test/entityMock.js';
 import { idKey } from '../type/index.js';
-import { assertWhere, sortOf, whereIds, whereKeysIn } from './query.util.js';
-import { sql } from './sql.js';
+import { sql } from '../util/sql.js';
+import { assertWhere, sortOf, whereIds, whereKeysIn } from './where.js';
 
 @Entity()
 class Enrolled {

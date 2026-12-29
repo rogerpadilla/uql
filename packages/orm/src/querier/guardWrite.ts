@@ -1,5 +1,6 @@
 import { getContext } from '../context/context.js';
 import { findField } from '../entity/metadata/lookup.js';
+import { conjuncts, type PolicyEnforcement, policyWhere } from '../query/policy.js';
 import {
   type EntityAccess,
   type EntityData,
@@ -11,7 +12,6 @@ import {
 } from '../type/index.js';
 import { isWrittenOn } from '../util/field.util.js';
 import { entityName, isOperatorObject } from '../util/object.util.js';
-import { conjuncts, type PolicyEnforcement, policyWhere } from '../util/policy.util.js';
 import { UqlSecurityError } from '../util/uqlError.js';
 
 /**

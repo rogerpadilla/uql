@@ -7,11 +7,11 @@ import {
   RAW_ALIAS,
   type RelationAggregateSpec,
 } from '../type/index.js';
-import { isSelectList } from '../util/dialect.util.js';
-import { parseSortDirection, type SortDirection } from '../util/query.util.js';
-import { isVectorSearch, textSortOf } from '../util/search.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
+import { isSelectList } from './clauses.js';
 import { type QueryJoin, type QueryJoins, relationSortTerms, resolveSortableJoin } from './queryJoins.js';
+import { isVectorSearch, textSortOf } from './search.js';
+import { parseSortDirection, type SortDirection } from './where.js';
 
 /** Where a step reads: a `key` of the entity `join` reached, or of the queried one, and the whole path to it. */
 type SortPlace = {

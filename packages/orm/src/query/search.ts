@@ -12,8 +12,8 @@ import {
   type VectorDistance,
 } from '../type/index.js';
 import { DEFAULT_VECTOR_DISTANCE, VECTOR_INDEX_TYPES } from '../type/vector.js';
-import { entityName, getKeys, isRecord, namedKeys, someNestedKey } from './object.util.js';
-import { UqlUsageError } from './uqlError.js';
+import { entityName, getKeys, isRecord, namedKeys, someNestedKey } from '../util/object.util.js';
+import { UqlUsageError } from '../util/uqlError.js';
 
 /** Type guard: checks whether a sort value is a vector similarity search. */
 export function isVectorSearch(value: unknown): value is QueryVectorSearch {

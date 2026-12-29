@@ -1,4 +1,5 @@
 import { fieldOf } from '../entity/metadata/lookup.js';
+import { findVectorIndex, findVectorSort, vectorCandidates, vectorDistanceOf } from '../query/search.js';
 import type {
   EntityIndexMeta,
   EntityMeta,
@@ -12,7 +13,6 @@ import type {
   VectorMetric,
 } from '../type/index.js';
 import { unsupportedVectorMetric } from '../type/vector.js';
-import { findVectorIndex, findVectorSort, vectorCandidates, vectorDistanceOf } from '../util/search.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { AbstractDialect } from './abstractDialect.js';
 import { encodeFloat32s, type VectorCast } from './vectorCast.js';

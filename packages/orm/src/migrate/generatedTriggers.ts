@@ -5,8 +5,9 @@ import {
   aggregateDeltaKey,
 } from '../dialect/aliases.js';
 import type { AbstractSqlDialect } from '../dialect/index.js';
-import { joinsByAnd } from '../dialect/operators.js';
 import { getMeta } from '../entity/metadata/definition.js';
+import { joinsByAnd } from '../query/operators.js';
+import { parentJoins } from '../query/relationQuery.js';
 import type {
   AbstractType,
   EntityMeta,
@@ -22,7 +23,6 @@ import type {
 import { OperandSql } from '../type/querySql.js';
 import { stampEvents } from '../util/field.util.js';
 import { definedEntries } from '../util/object.util.js';
-import { parentJoins } from '../util/relationQuery.util.js';
 import { sql } from '../util/sql.js';
 import { written } from '../util/triggerWrite.js';
 import { firesPerStatement, type GeneratedTrigger, rowNames } from './triggerSql.js';

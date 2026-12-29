@@ -9,8 +9,8 @@ import type {
   QueryWhere,
 } from '../type/index.js';
 import { QUERY_CLAUSES, type QueryClause } from '../type/query.js';
-import { getKeys, isRecord, someKey } from './object.util.js';
-import { UqlUsageError } from './uqlError.js';
+import { getKeys, isRecord, someKey } from '../util/object.util.js';
+import { UqlUsageError } from '../util/uqlError.js';
 
 export type RelationRequestSummary<E> = {
   readonly requestedKeys: readonly RelationKey<E>[];

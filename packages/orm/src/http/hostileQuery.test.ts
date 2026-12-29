@@ -4,8 +4,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { defineEntity, f } from '../entity/index.js';
 import { Migrator } from '../migrate/migrator.js';
+import { $context } from '../query/contextRefs.js';
 import { NodeSqliteQuerierPool } from '../sqlite/nodeSqliteQuerierPool.js';
-import { $context } from '../util/contextRefs.js';
 import { sql } from '../util/sql.js';
 import { createApi } from './api.js';
 

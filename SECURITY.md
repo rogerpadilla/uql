@@ -9,8 +9,8 @@ Include the version, the database engine, and the smallest query or entity that 
 ## What counts
 
 - A value that reaches the database as SQL instead of a bound parameter.
-- A `security` filter, soft-delete filter or tenant context that a query method fails to apply.
-- A call to an API (`createApi`) that reads or writes what its `include` list or an entity's `serve` exposure does not allow.
+- A policy, filter or context that a query method fails to apply.
+- A call to an API (`createApi`) that reads or writes what its `include` list or the `wire` of an entity or a field does not allow.
 
 SQL passed to `sql.text`, or built by string concatenation, is trusted by design and out of scope: the [Raw SQL guide](https://uql-orm.dev/querying/raw-sql) says so.
 

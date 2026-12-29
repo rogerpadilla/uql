@@ -1,6 +1,6 @@
+import { parseGroupMap } from '../../query/aggregate.js';
+import { normalizeScalarFieldSelection } from '../../query/clauses.js';
 import type { EntityMeta, FieldOptions, QueryAggregate, ViewFind } from '../../type/index.js';
-import { parseGroupMap } from '../../util/aggregate.util.js';
-import { normalizeScalarFieldSelection } from '../../util/dialect.util.js';
 import { aggregateShape, fieldShape, type Shape, type ViewSources } from './columnShape.js';
 import { relationOf } from './lookup.js';
 

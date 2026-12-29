@@ -1,5 +1,5 @@
 import { Entity, f, Field, ManyToMany, ManyToOne, OneToMany } from '../entity/index.js';
-import { $context } from '../util/contextRefs.js';
+import { $context } from '../query/contextRefs.js';
 
 declare module '../type/index.js' {
   interface UqlContext {

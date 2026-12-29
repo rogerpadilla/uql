@@ -1,6 +1,19 @@
 import { besideRowsWritten, getContext } from '../context/context.js';
 import { getMeta } from '../entity/metadata/definition.js';
 import { queriedView } from '../entity/metadata/lookup.js';
+import { applyFilters } from '../query/filters.js';
+import {
+  type BoundWhere,
+  conjunctParts,
+  movesRefused,
+  oldReads,
+  onWritten,
+  pairsRows,
+  type PolicyEnforcement,
+  policyTransitions,
+} from '../query/policy.js';
+import { readBack, type ReadBack, type ScopeOf, tableKey } from '../query/policyGraph.js';
+import { whereEach, whereIds, whereNone } from '../query/where.js';
 import {
   type EntityAccess,
   type EntityData,
@@ -13,20 +26,7 @@ import {
   type Type,
   type UpdatePayload,
 } from '../type/index.js';
-import { applyFilters } from '../util/dialect.util.js';
 import { fieldKeys, isWrittenOn } from '../util/field.util.js';
-import {
-  type BoundWhere,
-  conjunctParts,
-  movesRefused,
-  oldReads,
-  onWritten,
-  pairsRows,
-  type PolicyEnforcement,
-  policyTransitions,
-} from '../util/policy.util.js';
-import { readBack, type ReadBack, type ScopeOf, tableKey } from '../util/policyGraph.util.js';
-import { whereEach, whereIds, whereNone } from '../util/query.util.js';
 import { rowKey } from '../util/rowKey.util.js';
 import { UqlSecurityError, UqlUsageError } from '../util/uqlError.js';
 import { guardRows, isScalarValue } from './guardWrite.js';

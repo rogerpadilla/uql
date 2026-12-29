@@ -1,7 +1,7 @@
 import { type JsonArrayUpdateOp, type JsonScalar, type JsonUpdateOp, QuerySql } from '../type/index.js';
-import { jsonKey, jsonPathKeys } from './field.util.js';
-import { hasKeys, isJsonScalar, isRecord, someKey } from './object.util.js';
-import { UqlUsageError } from './uqlError.js';
+import { jsonKey, jsonPathKeys } from '../util/field.util.js';
+import { hasKeys, isJsonScalar, isRecord, someKey } from '../util/object.util.js';
+import { UqlUsageError } from '../util/uqlError.js';
 
 /** `satisfies` ties this to {@link JsonUpdateOp}, so renaming an operator breaks it at compile time. */
 const JSON_UPDATE_OPS: readonly string[] = [

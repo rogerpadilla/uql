@@ -5,8 +5,9 @@
  * like any `.test-d.ts`.
  */
 import { BeforeInsert, Computed, Entity, f, Field, keyOf, ManyToOne, OneToMany } from '../entity/index.js';
-import { $context } from '../util/contextRefs.js';
-import { sortOf, sql, refs } from '../util/index.js';
+import { $context } from '../query/contextRefs.js';
+import { sortOf } from '../query/where.js';
+import { sql, refs } from '../util/index.js';
 import type { KeyMap, Querier } from './index.js';
 
 declare module './index.js' {
