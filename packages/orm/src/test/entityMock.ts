@@ -312,6 +312,21 @@ export class AuthoredNote {
   title?: string | null;
 }
 
+/** Written by anyone, read until it is filed: a write may leave a row its writer reads no more. */
+@Entity({
+  policies: [
+    { allow: { title: { $ne: 'filed' } }, ops: ['read'] },
+    { allow: {}, ops: ['insert', 'update'] },
+  ],
+})
+export class FiledNote {
+  @Field(f.string().id().onInsert(uuidv7))
+  id?: string;
+
+  @Field(f.string().nullable())
+  title?: string | null;
+}
+
 /** A policy whose check only the database answers: an author's note, never written void. */
 @Entity({
   policies: [

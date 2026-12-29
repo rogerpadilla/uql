@@ -329,6 +329,14 @@ function writesRelations<E>(meta: EntityMeta<E>, payloads: readonly object[]): b
   return payloads.some((payload) => keys.some((key) => Object.hasOwn(payload, key)));
 }
 
+/**
+ * Whether `row` names its key and carries nothing else: a link to a row its caller did not author, not a write. An
+ * upsert of it would stamp `onUpdate` fields on a row never asked to change, and create one that was meant to exist.
+ */
+function isReference<E>(meta: EntityMeta<E>, row: EntityWrite<E>): boolean {
+  return namesKey(meta, row) && !someKey(row, (key) => !meta.ids.some((idKey) => idKey === key));
+}
+
 /** The relations a write cascades to whose rows hold the parent's key: written after the parent, by its id. */
 function ownedRelations<E>(meta: EntityMeta<E>): RelationKey<E>[] {
   return cascadingRelations(meta, 'persist').filter((relKey) => !holdsForeignKey(relationOf(meta, relKey)));
@@ -782,30 +790,31 @@ export abstract class AbstractQuerier implements Querier {
     entity: Type<E>,
     write: () => Promise<NonNullable<WrittenId<E>>[]>,
     opts: WriteOptions<E> | undefined,
+    read?: StatementOptions,
   ): Promise<NonNullable<WrittenId<E>>[] | Partial<E>[]> {
     const keys = returnedKeys(getMeta(entity), opts?.returning);
-    return keys ? this.atomically(async () => this.readBack(entity, await write(), keys)) : write();
+    return keys ? this.atomically(async () => this.readBack(entity, await write(), keys, read)) : write();
   }
 
   /**
-   * The rows `ids` names, in their order, each with only the fields `keys` names: as written, whatever a filter
-   * says of them, since a soft-deleted row inserted is still written.
+   * The rows `ids` names, in their order, each with only the fields `keys` names: {@link AS_STORED}, as the statement
+   * that wrote them would report them, whatever a filter or a policy now says of them. `opts` reads those a write may
+   * have found and left as they were, which its caller sees as any read of theirs would.
    */
   private async readBack<E extends object>(
     entity: Type<E>,
     ids: readonly EntityId<E>[],
     keys: readonly FieldKey<E>[],
-    opts?: QueryOptions,
+    opts: StatementOptions = AS_STORED,
   ): Promise<Partial<E>[]> {
     if (!ids.length) {
       return [];
     }
     const meta = getMeta(entity);
     const named = ids.map((id) => whereIds(meta, id));
-    const read = withDeleted(opts);
     const rows: E[] = [];
     for (const q of this.keyedReads(meta.ids, named, [...keys, ...meta.ids])) {
-      rows.push(...(await this.internalFindMany(entity, q, read)));
+      rows.push(...(await this.internalFindMany(entity, q, opts)));
     }
     const byKey = new Map(rows.map((row) => [rowKey(row, meta.ids), row]));
     return this.returned(
@@ -931,17 +940,18 @@ export abstract class AbstractQuerier implements Querier {
     }
   }
 
-  /** The {@link rowKey}s of the rows among `ids` holding `where` as they are stored. */
+  /** The {@link rowKey}s of the rows among `ids` holding `where`, as they are stored unless `opts` reads them otherwise. */
   private async keysHolding<E extends object>(
     entity: Type<E>,
     ids: readonly EntityId<E>[],
     where: QueryWhere<E>,
+    opts: StatementOptions = AS_STORED,
   ): Promise<ReadonlySet<string>> {
     const meta = getMeta(entity);
     const holding = new Set<string>();
     const named = ids.map((id) => whereIds(meta, id));
     for (const q of this.keyedReads<E>(meta.ids, named, meta.ids)) {
-      const rows = await this.internalFindMany(entity, { ...q, $where: whereAnd(q.$where, [where]) }, AS_STORED);
+      const rows = await this.internalFindMany(entity, { ...q, $where: whereAnd(q.$where, [where]) }, opts);
       rows.forEach((row) => holding.add(rowKey(row, meta.ids)));
     }
     return holding;
@@ -1025,57 +1035,37 @@ export abstract class AbstractQuerier implements Querier {
       this.hooked(entity, 'Update', [payload], async ([row]) => {
         const writes = reporting(row);
         if (writes) {
-          return this.updateReturning(writes, entity, q, row, rest, keys);
+          const held = await this.prepareUpdate(entity, row);
+          // A check that reads its own table back asks which rows the update moves, so those are read first, below.
+          if (held.rowsPerCheck === Infinity) {
+            const read = [...keys, ...meta.ids];
+            const written = (rows: E[]) => rows.map((it) => idOf(meta, it));
+            return this.returned(
+              entity,
+              await held(() => writes.update(entity, q, row, rest, read), { written }),
+              keys,
+            );
+          }
         }
         return this.atomically(async () => {
           const ids = await this.settleIds(entity, q, rest);
           await this.updateRows(entity, q, row, rest, meta.version, ids);
-          return this.readBack(entity, ids, keys, rest);
+          return this.readBack(entity, ids, keys);
         });
       });
     return reporting(payload) ? write() : this.atomically(write);
   }
 
-  /** An update of one statement reporting the rows it wrote. */
-  private async updateReturning<E extends object>(
-    writes: ReportingWrites,
-    entity: Type<E>,
-    q: QuerySearch<E>,
-    row: E,
-    opts: StatementOptions,
-    keys: readonly FieldKey<E>[],
-  ): Promise<Partial<E>[]> {
-    const meta = getMeta(entity);
-    const read = [...keys, ...meta.ids];
-    const held = await this.prepareUpdate(entity, row);
-    const written = (rows: E[]) => rows.map((it) => idOf(meta, it));
-    if (held.rowsPerCheck === Infinity) {
-      return this.returned(entity, await held(() => writes.update(entity, q, row, opts, read), { written }), keys);
-    }
-    // Its check asks which rows the update moves, so they are read first.
-    return this.atomically(async () => {
-      const ids = await this.settleIds(entity, q, opts);
-      const rows = await this.inChecks(held, ids, (found) =>
-        held(() => writes.update(entity, { $where: whereIds(meta, found) }, row, opts, read), { found, written }),
-      );
-      return this.returned(entity, rows, keys);
-    });
-  }
-
-  /**
-   * Updates the rows `q` matches, or the ones `settled` already names, between the update hooks, atomically
-   * where the payload writes relations too.
-   */
+  /** Updates the rows `q` matches between the update hooks, atomically where the payload writes relations too. */
   private updateMatching<E extends object>(
     entity: Type<E>,
     q: QuerySearch<E>,
     payload: UpdateWrite<E>,
     opts: StatementOptions | undefined,
-    settled?: EntityId<E>[],
   ): Promise<number> {
     const meta = getMeta(entity);
     const update = () =>
-      this.hooked(entity, 'Update', [payload], ([row]) => this.updateRows(entity, q, row, opts, meta.version, settled));
+      this.hooked(entity, 'Update', [payload], ([row]) => this.updateRows(entity, q, row, opts, meta.version));
     return writesRelations(meta, [payload]) ? this.atomically(update) : update();
   }
 
@@ -1359,6 +1349,7 @@ export abstract class AbstractQuerier implements Querier {
             }),
           ),
         opts,
+        keepsFoundRow(q) || q.$where ? withDeleted() : AS_STORED,
       );
     }
     return this.atomically(() =>
@@ -1745,7 +1736,7 @@ export abstract class AbstractQuerier implements Querier {
     opts?: WriteOptions<E, S, V, W>,
   ): Promise<WriteResults<E, S, V, W>['written']>;
   async saveOne<E extends WritableEntity>(entity: Type<E>, payload: EntityWrite<E>, opts?: WriteOptions<E>) {
-    const [written] = await this.writtenOrReadBack(entity, () => this.saveIds(entity, [payload]), opts);
+    const [written] = await this.saveWritten(entity, [payload], opts);
     return written;
   }
 
@@ -1764,7 +1755,32 @@ export abstract class AbstractQuerier implements Querier {
     payload: readonly EntityWrite<E>[],
     opts?: WriteOptions<E>,
   ) {
-    return this.writtenOrReadBack(entity, () => this.saveIds(entity, payload), opts);
+    return this.saveWritten(entity, payload, opts);
+  }
+
+  /**
+   * What a save reports: the ids, or the rows `returning` asks for. A linked row was never written, so its caller is
+   * told of it only where a read of theirs would.
+   */
+  private async saveWritten<E extends object>(
+    entity: Type<E>,
+    payload: readonly EntityWrite<E>[],
+    opts: WriteOptions<E> | undefined,
+  ): Promise<NonNullable<WrittenId<E>>[] | Partial<E>[]> {
+    const meta = writableMeta(entity);
+    const keys = returnedKeys(meta, opts?.returning);
+    if (!keys) {
+      return this.saveIds(entity, payload);
+    }
+    return this.atomically(async () => {
+      const ids = await this.saveIds(entity, payload);
+      const linked = ids.filter((_, index) => isReference(meta, payload[index]));
+      const readable = await this.keysHolding(entity, linked, {}, withDeleted());
+      const reported = ids.filter(
+        (id, index) => !isReference(meta, payload[index]) || readable.has(rowKey(whereIds(meta, id), meta.ids)),
+      );
+      return this.readBack(entity, reported, keys);
+    });
   }
 
   /**
@@ -1777,15 +1793,8 @@ export abstract class AbstractQuerier implements Querier {
     payload: readonly EntityWrite<E>[],
   ): Promise<NonNullable<WrittenId<E>>[]> {
     const meta = writableMeta(entity);
-    // A row that names its key and carries nothing else is a *reference*, not a write - the shape a to-many
-    // uses to link rows it did not author. Upserting it would stamp `onUpdate` fields on a row the caller
-    // never asked to change, and create one that was meant to exist.
-    const branch = (row: EntityWrite<E>) => {
-      if (!namesKey(meta, row)) {
-        return 'insert';
-      }
-      return someKey(row, (key) => !meta.ids.some((idKey) => idKey === key)) ? 'upsert' : 'reference';
-    };
+    const branch = (row: EntityWrite<E>) =>
+      isReference(meta, row) ? 'reference' : namesKey(meta, row) ? 'upsert' : 'insert';
     return this.writeEach(
       payload,
       branch,

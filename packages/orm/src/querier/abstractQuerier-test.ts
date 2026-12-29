@@ -13,6 +13,7 @@ import {
   GuardedAuthor,
   GuardedNote,
   InviteClub,
+  FiledNote,
   InviteMember,
   InviteCard,
   hostileCalls,
@@ -4303,6 +4304,94 @@ export abstract class AbstractQuerierIt<
         { returning: { content: true } },
       ),
     ).toEqual([]);
+  }
+
+  /** Rows an update has to read before it writes them come back as it left them, as those of one statement do. */
+  async shouldReturnTheRowsAnUpdateReadFirst() {
+    await this.querier.insertMany(Item, [
+      { name: 'paged b', code: '2' },
+      { name: 'paged a', code: '1' },
+    ]);
+    const paged = { $where: { name: { $startsWith: 'paged ' } }, $sort: { code: 1 }, $limit: 1 } as const;
+    expect(
+      await this.querier.updateMany(Item, paged, { name: 'touched' }, { returning: { name: true, code: true } }),
+    ).toEqual([{ name: 'touched', code: '1' }]);
+
+    const description = { returning: { description: true } } as const;
+    await this.querier.insertOne(InventoryAdjustment, { description: 'draft', itemAdjustments: [{ buyPrice: 1 }] });
+    expect(
+      await this.querier.updateMany(
+        InventoryAdjustment,
+        { $where: { description: 'draft' } },
+        { description: 'final', itemAdjustments: [{ buyPrice: 7 }] },
+        description,
+      ),
+    ).toEqual([{ description: 'final' }]);
+    expect(
+      await this.querier.updateMany(
+        InventoryAdjustment,
+        { $where: { itemAdjustments: { buyPrice: 7 } } },
+        { description: 'filed' },
+        description,
+      ),
+    ).toEqual([{ description: 'filed' }]);
+
+    const id = await this.querier.insertOne(VersionedNote, { title: 'first' });
+    expect(
+      await this.querier.updateOneById(
+        VersionedNote,
+        id,
+        { title: 'second', version: 0 },
+        { returning: { title: true, version: true } },
+      ),
+    ).toEqual({ title: 'second', version: 1 });
+  }
+
+  /** Every row a write reports lines up with one it wrote, those a policy hides from then on included. */
+  async shouldReturnARowItsWriteHides() {
+    const title = { returning: { title: true } } as const;
+    const notes = [{ title: 'filed' }, { title: 'b' }, { title: 'a' }];
+
+    expect(await this.querier.insertMany(FiledNote, notes, title)).toEqual(notes);
+    expect(await this.querier.updateMany(FiledNote, { $where: { title: 'a' } }, { title: 'filed' }, title)).toEqual([
+      { title: 'filed' },
+    ]);
+    expect(
+      await this.querier.updateMany(FiledNote, { $where: { title: 'b' }, $limit: 1 }, { title: 'filed' }, title),
+    ).toEqual([{ title: 'filed' }]);
+    expect(await this.querier.findMany(FiledNote, {})).toEqual([]);
+  }
+
+  /** A row naming only its key is linked, not written, so it is reported as its caller reads it, or not at all. */
+  async shouldReturnALinkedRowOnlyWhereItsCallerReadsIt() {
+    const title = { returning: { title: true } } as const;
+    const [filed, open] = await this.querier.insertMany(FiledNote, [{ title: 'filed' }, { title: 'open' }]);
+
+    expect(await this.querier.saveOne(FiledNote, { id: filed! }, title)).toBeUndefined();
+    expect(await this.querier.saveMany(FiledNote, [{ id: filed! }, { title: 'filed' }, { id: open! }], title)).toEqual([
+      { title: 'filed' },
+      { title: 'open' },
+    ]);
+  }
+
+  /** A check reading its own table back asks which rows an update moves, reported or not. */
+  async shouldReturnTheRowsAnUpdateHeldToItsOwnTableWrote() {
+    await asSystem(async () => {
+      await this.querier.insertMany(InviteClub, [{ id: 'chess' }, { id: 'chef' }]);
+      await this.querier.insertMany(InviteMember, [{ clubId: 'chess', userId: 'ana' }]);
+    });
+    const report = (patch: { clubId: string; nick: string }) =>
+      asUser('ana', () =>
+        this.querier.transaction(() =>
+          this.querier.updateMany(InviteMember, { $where: { userId: 'ana' } }, patch, {
+            returning: { clubId: true, nick: true },
+          }),
+        ),
+      ).catch(queryErrorKind);
+
+    expect(await report({ clubId: 'chess', nick: 'a' })).toEqual([{ clubId: 'chess', nick: 'a' }]);
+    expect(await report({ clubId: 'chef', nick: 'b' })).toBe('security');
+    expect(await this.querier.count(InviteMember, { $where: { clubId: 'chess', nick: 'a' } })).toBe(1);
   }
 
   /** A delete returns the rows as they were before it, soft-deleted ones as they read. */
