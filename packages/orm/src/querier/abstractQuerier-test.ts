@@ -12,6 +12,8 @@ import {
   ClosingNote,
   GuardedAuthor,
   GuardedNote,
+  Album,
+  Track,
   Booking,
   InviteClub,
   Crate,
@@ -67,6 +69,7 @@ import type {
   QuerierPool,
   Query,
   QueryKeyset,
+  QueryPager,
   QuerySearch,
   QueryWhere,
   QueryUpsert,
@@ -989,6 +992,35 @@ export abstract class AbstractQuerierIt<
     expect((await this.querier.findMany(DeskDraft, {})).map((draft) => draft.deskId)).toEqual(['bob']);
   }
 
+  /** A relation cascading `'persist'` alone deletes nothing: a row an update no longer lists is unlinked. */
+  async shouldUnlinkWhatAPersistCascadeNoLongerLists() {
+    await this.querier.insertMany(Album, [
+      { id: 'a', tracks: [{ id: 'a1' }, { id: 'a2' }] },
+      { id: 'b', tracks: [{ id: 'b1' }] },
+    ]);
+    const albums = async () =>
+      (await this.querier.findMany(Track, { $sort: { id: 1 } })).map((track) => [track.id, track.albumId]);
+
+    await this.querier.updateOneById(Album, 'a', { tracks: [{ id: 'a2', version: 0 }, { id: 'a3' }] });
+    expect(await albums()).toEqual([
+      ['a1', null],
+      ['a2', 'a'],
+      ['a3', 'a'],
+      ['b1', 'b'],
+    ]);
+
+    // A copy of the row read before it was unlinked is stale, so saving it cannot link it back unseen.
+    await expect(this.querier.saveOne(Track, { id: 'a1', albumId: 'a', version: 0 })).rejects.toThrow('moved on');
+
+    await this.querier.updateOneById(Album, 'a', { tracks: [] });
+    expect(await albums()).toEqual([
+      ['a1', null],
+      ['a2', null],
+      ['a3', null],
+      ['b1', 'b'],
+    ]);
+  }
+
   /** A filter holds beside a `$where` on its own field: only naming it in the options turns it off. */
   async shouldHoldAFilterBesideAWhereOnItsField() {
     await this.querier.insertMany(Desk, [
@@ -1102,6 +1134,127 @@ export abstract class AbstractQuerierIt<
     });
 
     expect(row).toEqual({ contents: 2 });
+  }
+
+  /** An aggregate's `$sort` places its nulls as a find's does, and adds no key to its rows. */
+  async shouldPlaceTheNullsOfAnAggregatesSort() {
+    await this.querier.insertMany(Parcel, [{ content: null }, { content: 'a' }, { content: 'b' }]);
+    const contents = async ($sort: { content: 'ascNullsLast' | 'descNullsFirst' }, page: QueryPager = {}) =>
+      this.querier.aggregate(Parcel, { $group: { content: true }, $sort, ...page });
+
+    expect(await contents({ content: 'ascNullsLast' })).toEqual([
+      { content: 'a' },
+      { content: 'b' },
+      { content: null },
+    ]);
+    expect(await contents({ content: 'descNullsFirst' })).toEqual([
+      { content: null },
+      { content: 'b' },
+      { content: 'a' },
+    ]);
+    expect(await contents({ content: 'ascNullsLast' }, { $skip: 1, $limit: 1 })).toEqual([{ content: 'b' }]);
+  }
+
+  /** A relation aggregate a populated to-one selects is read, as one its own query selects is. */
+  async shouldSelectARelationAggregateThroughAToOne() {
+    const categoryId = await this.querier.insertOne(MeasureUnitCategory, { name: 'counted' });
+    await this.querier.insertMany(MeasureUnit, [
+      { name: 'one', categoryId },
+      { name: 'two', categoryId },
+    ]);
+
+    const units = await this.querier.findMany(MeasureUnit, {
+      $select: { name: true },
+      $populate: { category: { $select: { unitCount: true } } },
+      $sort: { name: 1 },
+    });
+
+    expect(units.map((unit) => unit.category?.unitCount)).toEqual([2, 2]);
+  }
+
+  /** A populated to-one orders the rows by a field its `$select` leaves out, which its row still does. */
+  async shouldSortByAnUnselectedFieldOfAToOne() {
+    const [first, second] = await this.querier.insertMany(MeasureUnitCategory, [
+      { name: 'z', createdAt: 1 },
+      { name: 'y', createdAt: 2 },
+    ]);
+    await this.querier.insertMany(MeasureUnit, [
+      { name: 'a', categoryId: second },
+      { name: 'b', categoryId: first },
+      { name: 'c' },
+    ]);
+
+    const units = await this.querier.findMany(MeasureUnit, {
+      $select: { name: true },
+      $populate: { category: { $select: { name: true } } },
+      $sort: { category: { createdAt: 'ascNullsLast' } },
+    });
+
+    expect(units.map((unit) => [unit.name, unit.category?.name])).toEqual([
+      ['b', 'z'],
+      ['a', 'y'],
+      ['c', undefined],
+    ]);
+    expect(units[0]!.category).toEqual({ id: first, name: 'z' });
+
+    const byId = await this.querier.findMany(MeasureUnit, {
+      $select: { name: true },
+      $populate: { category: { $select: { name: true }, $required: true } },
+      $sort: { category: { id: -1 } },
+    });
+    expect(byId.map((unit) => unit.category)).toEqual([
+      { id: second, name: 'y' },
+      { id: first, name: 'z' },
+    ]);
+  }
+
+  /** An ordering through a populated to-one reaches a relation of its own that nothing populates, and adds it to no row. */
+  async shouldSortThroughAnUnpopulatedRelationOfAToOne() {
+    const [ann, bea] = await this.querier.insertMany(User, [
+      { name: 'ann', email: 'ann@sort.test' },
+      { name: 'bea', email: 'bea@sort.test' },
+    ]);
+    const [byBea, byAnn] = await this.querier.insertMany(MeasureUnitCategory, [
+      { name: 'by bea', creatorId: bea },
+      { name: 'by ann', creatorId: ann },
+    ]);
+    await this.querier.insertMany(MeasureUnit, [
+      { name: 'a', categoryId: byBea },
+      { name: 'b', categoryId: byAnn },
+    ]);
+
+    const units = await this.querier.findMany(MeasureUnit, {
+      $select: { name: true },
+      $populate: { category: { $select: { name: true } } },
+      $sort: { category: { creator: { name: 1 } } },
+    });
+
+    expect(units.map((unit) => unit.category)).toEqual([
+      { id: byAnn, name: 'by ann' },
+      { id: byBea, name: 'by bea' },
+    ]);
+  }
+
+  /** A populated to-one's relation aggregate orders the rows holding it, whether or not it is selected. */
+  async shouldSortByARelationAggregateThroughAToOne() {
+    const [few, many] = await this.querier.insertMany(MeasureUnitCategory, [{ name: 'few' }, { name: 'many' }]);
+    await this.querier.insertMany(MeasureUnit, [
+      { name: 'a', categoryId: few },
+      { name: 'b', categoryId: many },
+      { name: 'c', categoryId: many },
+    ]);
+    const names = async (descending: boolean, $select: { name: true } | { name: true; unitCount: true }) =>
+      (
+        await this.querier.findMany(MeasureUnit, {
+          $select: { name: true },
+          $populate: { category: { $select } },
+          $sort: { category: { unitCount: descending ? -1 : 1 }, name: 1 },
+        })
+      ).map((unit) => unit.name);
+
+    expect(await names(true, { name: true })).toEqual(['b', 'c', 'a']);
+    expect(await names(false, { name: true })).toEqual(['a', 'b', 'c']);
+    expect(await names(true, { name: true, unitCount: true })).toEqual(['b', 'c', 'a']);
   }
 
   /** An aggregate's key reads and compares as a find's does, whatever the database stores it as. */
@@ -5017,6 +5170,46 @@ export abstract class AbstractQuerierIt<
 
     expect(rows).toEqual([{ name: 'dup' }, { name: 'uniq' }]);
     expect(total).toBe(2);
+  }
+
+  /** Distinct rows are ordered by a path into a column they hold, as by the column itself. */
+  async shouldOrderDistinctRowsByAJsonPath() {
+    await this.querier.insertMany(Company, [
+      { name: 'a', kind: { private: 1 } },
+      { name: 'b', kind: { private: 0 } },
+      { name: 'c', kind: { private: 0 } },
+    ]);
+
+    const rows = await this.querier.findMany(Company, {
+      $select: { kind: true },
+      $distinct: true,
+      $sort: { 'kind.private': 1 },
+    });
+
+    expect(rows.map((row) => row.kind)).toEqual([{ private: 0 }, { private: 1 }]);
+  }
+
+  /** A relation's distinct rows place their nulls as a read's do, a page of them included. */
+  async shouldPlaceTheNullsOfDistinctRelatedRows() {
+    const id = await this.querier.insertOne(Shipment, {
+      parcels: [
+        { content: 'a', weight: null },
+        { content: 'b', weight: 2 },
+        { content: 'b', weight: 2 },
+        { content: 'c', weight: 1 },
+      ],
+    });
+    const parcels = { $select: { content: true, weight: true }, $distinct: true } as const;
+    const read = async (page: { $limit?: number }) => {
+      const $sort = { weight: 'ascNullsLast', content: 1 } as const;
+      const shipment = await this.querier.findOneById(Shipment, id, {
+        $populate: { parcels: { ...parcels, $sort, ...page } },
+      });
+      return shipment?.parcels?.map((parcel) => parcel.content);
+    };
+
+    expect(await read({})).toEqual(['c', 'b', 'a']);
+    expect(await read({ $limit: 2 })).toEqual(['c', 'b']);
   }
 
   /** The filter bounds the deduplicated total as well, and a page never shrinks it. */

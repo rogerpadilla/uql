@@ -1,4 +1,4 @@
-import { relationOf } from '../entity/metadata/lookup.js';
+import { findField, relationOf } from '../entity/metadata/lookup.js';
 import type {
   EntityMeta,
   QueryCount,
@@ -9,6 +9,7 @@ import type {
   QueryWhere,
 } from '../type/index.js';
 import { QUERY_CLAUSES, type QueryClause } from '../type/query.js';
+import { isWrittenOn } from '../util/field.util.js';
 import { getKeys, isRecord, someKey } from '../util/object.util.js';
 import { UqlUsageError } from '../util/uqlError.js';
 
@@ -52,6 +53,25 @@ export function parentJoins(relOpts: Pick<RelationMeta, 'references' | 'through'
   // A junction's pairs are the parent's followed by the target's, and how many the parent has is
   // something its caller already knows - so the boundary is passed rather than stored on a relation.
   return relOpts.references.slice(0, parentKeyCount).map(({ local, foreign }) => ({ key: foreign, column: local }));
+}
+
+/**
+ * The columns whose `null` unlinks a row of `meta` from the parent `parents` join it to: of its key, those an update can
+ * set to one, less any another relation of the row reads too, where the rest are enough.
+ */
+export function unlinkingColumns(meta: EntityMeta<object>, parents: readonly KeyJoin[]): string[] {
+  const columns = parents.map(({ column }) => column);
+  const nullable = columns.filter((column) => {
+    const field = findField(meta, column);
+    return field?.nullable && isWrittenOn(field, 'onUpdate');
+  });
+  const others = Object.values<RelationMeta | undefined>(meta.relations)
+    .filter((relation) => relation !== undefined)
+    .filter(holdsForeignKey)
+    .map((relation) => relation.references.map(({ local }) => local))
+    .filter((locals) => !columns.every((column) => locals.includes(column)));
+  const own = nullable.filter((column) => !others.some((locals) => locals.includes(column)));
+  return own.length ? own : nullable;
 }
 
 /** The same pairs for the target's key: `key` a key column of the target, `column` the junction column holding it. */

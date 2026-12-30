@@ -993,6 +993,22 @@ export class DeskLabel {
   deletedAt?: number | null;
 }
 
+/** An album saving its tracks without owning them: one it no longer lists stays, on no album. */
+@Entity()
+export class Album {
+  @Field(f.string().id()) id!: string;
+  @OneToMany(() => Track, { mappedBy: (track) => track.album, cascade: 'persist' }) tracks?: Track[];
+}
+
+@Entity()
+export class Track {
+  [versionKey]?: 'version';
+  @Field(f.string().id()) id!: string;
+  @Field(f.references(() => Album).nullable()) albumId?: string | null;
+  @ManyToOne(() => Album, { references: (track) => track.albumId }) album?: Album;
+  @Field(f.version()) version?: number;
+}
+
 /** A row found by a unique code, with a fill of each kind: an upsert naming its lines reads before it writes. */
 @Entity()
 export class Booking {

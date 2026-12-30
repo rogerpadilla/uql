@@ -349,7 +349,7 @@ class HookedAuthor {
   @Field(f.string().nullable())
   name?: string | null;
 
-  @OneToMany(() => HookedTome, { mappedBy: (tome) => tome.author, cascade: 'persist' })
+  @OneToMany(() => HookedTome, { mappedBy: (tome) => tome.author, cascade: true })
   tomes?: HookedTome[];
 
   @BeforeUpdate()

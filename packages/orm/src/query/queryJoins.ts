@@ -5,6 +5,7 @@ import type {
   EntityMeta,
   FieldMeta,
   Query,
+  QueryConflictKeys,
   QueryGroupMap,
   QueryPopulate,
   QuerySortMap,
@@ -15,13 +16,14 @@ import type {
   AbstractType,
 } from '../type/index.js';
 import { aggregatedColumn, keepsColumn } from '../util/field.util.js';
-import { getKeys, hasKeys, isRecord } from '../util/index.js';
+import { definedEntries, getKeys, hasKeys, isRecord, omitKeys } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import type { FieldCodec } from '../util/valueCodec.js';
 import type { ParsedGroupEntry } from './aggregate.js';
 import { parseRelationSize, parseSortByCount } from './clauses.js';
 import { getRelationRequestSummary, isToManyRelation, parseRelationAtKey } from './relationQuery.js';
 import { isVectorSearch } from './search.js';
+import { keySet } from './where.js';
 
 /**
  * One relation a statement joins, keyed by the alias its columns are addressed by (`tax`,
@@ -61,6 +63,8 @@ export type QuerySortOptions = {
   readonly joins?: QueryJoins;
   /** Where the select list's aliases are out of reach, inside an aggregate: a projected term is computed again. */
   readonly unaliased?: boolean;
+  /** Whether a selected column is named by the key it answers under, the rows being ordered from outside their read. */
+  readonly outputs?: boolean;
 };
 
 /**
@@ -92,25 +96,18 @@ export function resolveGroupJoins<E>(
   q: { readonly $group?: QueryGroupMap<E>; readonly $where?: QueryWhere<E> },
   claimAlias: (path: string) => string = (path) => path,
 ): { readonly joins: QueryJoins; readonly where: QueryWhere<E> | undefined } {
+  const moves = (key: string) => {
+    const filter: unknown = q.$where?.[key as keyof QueryWhere<E>];
+    return isRecord(filter) && parseRelationSize(filter) === undefined ? { $where: filter } : undefined;
+  };
   const joins = new Map<string, QueryJoin>();
   for (const ref of Object.values(q.$group ?? {})) {
     if (isRecord(ref)) {
-      addPathJoins(joins, claimAlias, meta, ref, true);
+      addPathJoins(joins, claimAlias, meta, ref, true, moves);
     }
   }
-  if (!q.$where) {
-    return { joins, where: q.$where };
-  }
-  const where: QueryWhere<E> = { ...q.$where };
-  for (const key of getKeys(q.$where)) {
-    const join = joins.get(key);
-    const filter = q.$where[key];
-    if (join && isRecord(filter) && parseRelationSize(filter) === undefined) {
-      joins.set(key, { ...join, query: { $where: filter } });
-      delete where[key];
-    }
-  }
-  return { joins, where };
+  const moved = Object.keys(q.$where ?? {}).filter((key) => joins.has(key) && moves(key));
+  return { joins, where: q.$where && omitKeys(q.$where, moved) };
 }
 
 /** The field a grouped `path` reads, and the join it reads it through: none for the entity's own. */
@@ -176,17 +173,43 @@ function aggregateCodecOf<E>(
 }
 
 /**
- * Whether a join drops parents that have no match, which is the one thing a join does to *how many*
- * rows a read returns rather than how wide they are. A count that skips the joins has to be told, or
- * it counts the parents the read will never hand back.
+ * Whether a read answers fewer rows than its filter matches: `$distinct` collapses them, and a `$required` relation
+ * drops the parents with no match. A count of the filter alone would tally rows the read never hands back.
  */
-export function hasRequiredJoin<E>(meta: EntityMeta<E>, q: Query<E>): boolean {
-  for (const join of resolveQueryJoins(meta, q).values()) {
-    if (join.required) {
-      return true;
-    }
+export function dropsRows<E>(meta: EntityMeta<E>, q: Query<E>): boolean {
+  return !!q.$distinct || [...resolveQueryJoins(meta, q).values()].some((join) => join.required);
+}
+
+/**
+ * What counting the rows `q` answers past its page has to read. Distinct rows are told apart by all they answer, what
+ * the `$sort` projects included; any others are the keys of those its filter and its `$required` relations keep.
+ */
+export function countedRead<E>(meta: EntityMeta<E>, q: Query<E>): Query<E> {
+  if (q.$distinct) {
+    return omitKeys(q, ['$skip', '$limit', '$lock']);
   }
-  return false;
+  const { $where, $populate } = q;
+  return { $select: keysOf(meta), $where, $populate: requiredPopulate(meta, $populate) };
+}
+
+function keysOf<E>(meta: EntityMeta<E>): QueryConflictKeys<E> | undefined {
+  return meta.ids.length ? keySet<E>(meta.ids) : undefined;
+}
+
+/** The `$required` relations of `populate`, and those a `$required` one hangs off, joined for their match alone. */
+function requiredPopulate<E>(
+  meta: EntityMeta<E>,
+  populate: QueryPopulate<E> | undefined,
+): QueryPopulate<E> | undefined {
+  const relations = getRelationRequestSummary(meta, populate).joinableKeys.flatMap((key) => {
+    const { query, required } = parseRelationAtKey(key, populate);
+    const relMeta = getMeta(relationOf(meta, key).entity());
+    const $populate = requiredPopulate(relMeta, query.$populate);
+    // A clause left `undefined` is no relation query's.
+    const kept = { $select: keysOf(relMeta), $where: query.$where, $required: required, $populate };
+    return required || $populate ? [[key, Object.fromEntries(definedEntries<string, unknown>(kept))]] : [];
+  });
+  return relations.length ? (Object.fromEntries(relations) as QueryPopulate<E>) : undefined;
 }
 
 /** Whether a statement aggregates a relation's rows: a to-many off its own row, or off a row it joins. */
@@ -253,7 +276,8 @@ function addPopulateJoins<E>(
 
 /**
  * The to-one relations a nested map of fields passes through, a `$sort` or a `$group` path, as joins adding
- * no columns: `required` where the path names a related row, as a group's does, and a sort's does not.
+ * no columns: `required` where the path names a related row, as a group's does, and a sort's does not. `queryOf` narrows
+ * those the map names itself.
  */
 function addPathJoins<E>(
   joins: Map<string, QueryJoin>,
@@ -261,6 +285,7 @@ function addPathJoins<E>(
   meta: EntityMeta<E>,
   map: Readonly<Record<string, unknown>> | undefined,
   required: boolean,
+  queryOf: (key: string) => RelationQuery | undefined = () => undefined,
   parent?: QueryJoin,
 ): void {
   if (!map) {
@@ -275,9 +300,9 @@ function addPathJoins<E>(
     if (!relation || isToManyRelation(relation) || !fields) {
       continue;
     }
-    const join = addJoin(joins, claimAlias, parent, key, relation, {}, required, false);
+    const join = addJoin(joins, claimAlias, parent, key, relation, queryOf(key) ?? {}, required, false);
     // `E` stated: inferred from the nested map, it lands on the nested relation's target.
-    addPathJoins<object>(joins, claimAlias, join.meta, fields, required, join);
+    addPathJoins<object>(joins, claimAlias, join.meta, fields, required, undefined, join);
   }
 }
 

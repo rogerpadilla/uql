@@ -66,25 +66,29 @@ export const OUTPUT_TABLE = `@${OWNED_PREFIX}_output`;
 /** What SQL Server's report of a write's rows reads {@link OUTPUT_TABLE} as, the table its fields are projected off. */
 export const OUTPUT_ALIAS = `${OWNED_PREFIX}_output`;
 
-/** The field a MongoDB `$sort` by `$text` reads `textScore` from where it projects none, taken back out after. */
-export const TEXT_SCORE_ALIAS = `${OWNED_PREFIX}_text_score`;
+/**
+ * The one field of a document a MongoDB pipeline keeps its own values under, whatever computes them: a caller is
+ * answered none of them by the read taking it out, or projecting without it. See architecture/query-terms.md.
+ */
+export const TEMP_FIELD = `${OWNED_PREFIX}_temp`;
 
-/** A relation's row's distance from the vector its `$sort` ranks by, where it projects none. */
-export const NEAREST_DISTANCE_ALIAS = `${OWNED_PREFIX}_nearest`;
+/** What a value under {@link TEMP_FIELD} is for. */
+type TempKind = 'cond' | 'field' | 'sort' | 'count' | 'rel' | 'join' | 'key' | 'nulls' | 'score';
 
 /**
- * The field a MongoDB `$sort` placing nulls orders by first: 1 where the value is null or missing, 0
- * where it is not. MongoDB takes no `NULLS FIRST`, so the placement is this flag plus the sort on it.
- * A dot becomes `_o` and an underscore `__`, so two paths such as `a.b` and `a_b` never share a flag.
+ * The path of a value a MongoDB pipeline computes for itself, by what it is for and what it reads, so its writer and
+ * its reader name one field. A dot becomes `_o` and an underscore `__`: `a.b` and `a_b` never share one.
  */
-export function nullsSortField(path: string): string {
-  return `${OWNED_PREFIX}_nulls_${path.replace(/[._]/g, (char) => (char === '.' ? '_o' : '__'))}`;
+export function tempField(kind: TempKind, name: string | number): string {
+  const escaped = String(name).replace(/[._]/g, (char) => (char === '.' ? '_o' : '__'));
+  return `${TEMP_FIELD}.${kind}_${escaped}`;
 }
 
-/** The field a MongoDB lookup parks its result on, named by what it reads so two lookups alive at once cannot share one. */
-export function relTempField(kind: 'cond' | 'field' | 'sort' | 'count' | 'rel', name: string | number): string {
-  return `${OWNED_PREFIX}_rel_${kind}_${name}`;
-}
+/** Where a MongoDB `$sort` by `$text` reads `textScore` where it projects none. */
+export const TEXT_SCORE_ALIAS = tempField('score', 'text');
+
+/** A row's distance from the vector its `$sort` ranks by, where it projects none. */
+export const NEAREST_DISTANCE_ALIAS = tempField('score', 'nearest');
 
 /** Prefix for the field a MongoDB lookup puts a relation's rows on where a stored field has the relation's name. */
 export const REL_FIELD_PREFIX = `${OWNED_PREFIX}_joined_`;
@@ -111,7 +115,7 @@ export const UPSERT_SOURCE_ALIAS = `${OWNED_PREFIX}_src`;
  * spell it differently - MongoDB ranks a field that is not there as all-equal, so a drift would go unnoticed.
  */
 export function sortAggregateField({ op, relation, field }: RelationAggregateSpec): string {
-  return `${OWNED_PREFIX}_sort_${op.slice(1)}_${relation}${field ? `_${field}` : ''}`;
+  return tempField('sort', `${op.slice(1)}.${relation}${field ? `.${field}` : ''}`);
 }
 
 /**

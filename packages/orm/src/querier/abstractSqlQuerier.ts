@@ -5,6 +5,7 @@ import type { SelectTerm } from '../dialect/readSqlDialect.js';
 import { getMeta } from '../entity/index.js';
 import { generatedKeyOf, idOf, namesKey, soleId } from '../entity/metadata/definition.js';
 import { contextEntries, nextBinding, NOTHING_BOUND, roleOf, unsettled } from '../query/policy.js';
+import { aggregatesRelations, dropsRows } from '../query/queryJoins.js';
 import { getInsertFieldKeys, insertShapeOf } from '../query/writtenRow.js';
 import type {
   QueryContext,
@@ -370,25 +371,26 @@ export abstract class AbstractSqlQuerier<Tx extends TransactionHandle = Transact
     return this.selectRows(entity, q, opts);
   }
 
-  /** Every row `q` matches past its page, deduplicated where it reads `$distinct`. */
+  /** Every row `q` answers past its page. */
   private countUnpaged<E extends object>(entity: Type<E>, q: Query<E>, opts?: StatementOptions): Promise<number> {
-    return q.$distinct
-      ? this.runCount((ctx) => this.dialect.countDistinct(ctx, entity, q, opts))
+    return dropsRows(getMeta(entity), q)
+      ? this.runCount((ctx) => this.dialect.countRead(ctx, entity, q, opts))
       : this.internalCount(entity, { $where: q.$where }, opts);
   }
 
   /**
    * The page and its unpaged total in one statement, a window column on each row, and a count of its own for
-   * an empty page. A window counts before `DISTINCT`, and the Postgres family refuses one beside a `$lock`,
-   * so those count apart.
+   * an empty page. A window counts before `DISTINCT`, the Postgres family refuses one beside a `$lock`, and CockroachDB
+   * one beside a relation's rows, so those count apart.
    */
   protected override async internalFindManyAndCount<E extends object>(
     entity: Type<E>,
     q: Query<E>,
     opts?: StatementOptions,
   ): Promise<[E[], number]> {
-    const { rowLocks } = this.dialect.features;
-    if (q.$distinct || (q.$lock && !(rowLocks && rowLocks.withWindow))) {
+    const { rowLocks, windowBesideRelations } = this.dialect.features;
+    const locksApart = q.$lock && !(rowLocks && rowLocks.withWindow);
+    if (q.$distinct || locksApart || (!windowBesideRelations && aggregatesRelations(getMeta(entity), q))) {
       return Promise.all([this.internalFindMany(entity, q, opts), this.countUnpaged(entity, q, opts)]);
     }
     const rows = await this.selectRows<E, E & { [TOTAL_ALIAS]?: unknown }>(entity, q, opts, TOTAL_ALIAS);

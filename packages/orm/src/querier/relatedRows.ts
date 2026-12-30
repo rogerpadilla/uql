@@ -10,15 +10,15 @@ import {
   parentJoins,
   pointAt,
   targetJoins,
+  unlinkingColumns,
 } from '../query/relationQuery.js';
 import { whereAnd, whereIds, whereWith } from '../query/where.js';
-import { cascadingRelations } from '../query/writtenRow.js';
+import { cascadingRelations, isCascadable } from '../query/writtenRow.js';
 import type {
   EntityData,
   EntityId,
   EntityMeta,
   Querier,
-  QueryOptions,
   QueryWhere,
   RelationKey,
   RelationMeta,
@@ -26,12 +26,16 @@ import type {
   Type,
   UpdatePayload,
 } from '../type/index.js';
+import { entityName } from '../util/object.util.js';
 import { distinctRows, rowKey } from '../util/rowKey.util.js';
+import { UqlUsageError } from '../util/uqlError.js';
 
 /** What writing a row's relations asks of the querier writing the row, inside its transaction. */
 export type RelatedRowsHost = {
   /** Saves, inserts and deletes the related rows, as a caller's own calls would: held to hooks, filters and policies. */
   readonly querier: Pick<Querier, 'saveMany' | 'insertMany' | 'deleteMany'>;
+  /** Sets `columns` to `null` on the rows of `entity` holding `where`, moving a versioned one on. */
+  unlink(entity: Type<object>, where: QueryWhere<object>, columns: readonly string[]): Promise<number>;
   /** `rows` in lists of as many as one statement names by `keyCount` keys. */
   keyLists<T>(rows: readonly T[], keyCount: number): T[][];
   /** The fields `keys` names of the rows of `entity` holding `where`, for the write alone: no hook hears of them. */
@@ -56,8 +60,39 @@ export function writesRelations<E>(meta: EntityMeta<E>, payloads: readonly Updat
   return payloads.some((payload) => keys.some((key) => payload[key] !== undefined));
 }
 
+/**
+ * The owned relations an update of `row` replaces, refused before it writes where one could leave out a row it can
+ * neither delete, the relation cascading `'persist'` alone, nor unlink.
+ */
+export function replacedRelations<E>(meta: EntityMeta<E>, row: UpdatePayload<E>): RelationKey<E>[] {
+  const replaced = ownedRelations(meta).filter((relKey) => row[relKey] !== undefined);
+  for (const relKey of replaced) {
+    const relation = relationOf(meta, relKey);
+    if (relation.through || isCascadable('delete', relation.cascade)) {
+      continue;
+    }
+    const relMeta = getMeta(relation.entity());
+    const parents = parentJoins(relation, meta.ids.length);
+    if (!leavesNoneOut(relMeta, parents, listedRows(row[relKey])) && !unlinkingColumns(relMeta, parents).length) {
+      const child = entityName(relMeta);
+      throw new UqlUsageError(
+        `cannot replace '${entityName(meta)}.${relKey}': it cascades 'persist' alone, and a '${child}' it no longer ` +
+          `lists cannot be unlinked, since no update can set its '${columnsOf(parents).join("', '")}' to null. ` +
+          `Cascade with true to delete it, make its key nullable, or write the '${child}' rows themselves`,
+      );
+    }
+  }
+  return replaced;
+}
+
+/** Whether `rows` are all a parent can hold: one is, where its key to the parent is its own. */
+function leavesNoneOut(meta: EntityMeta<object>, parents: readonly KeyJoin[], rows: readonly object[]): boolean {
+  const columns = columnsOf(parents);
+  return rows.length > 0 && meta.ids.every((id) => columns.includes(id));
+}
+
 /** The relations a write cascades to whose rows hold the parent's key: written after the parent, by its id. */
-export function ownedRelations<E>(meta: EntityMeta<E>): RelationKey<E>[] {
+function ownedRelations<E>(meta: EntityMeta<E>): RelationKey<E>[] {
   return cascadingRelations(meta, 'persist').filter((relKey) => !holdsForeignKey(relationOf(meta, relKey)));
 }
 
@@ -143,8 +178,8 @@ function columnsOf(joins: readonly KeyJoin[]): string[] {
 
 /**
  * Makes `value` the children of each parent `ids` names, which it owns: the rows it lists are saved,
- * keeping what each does not write, and the parent's other children (a junction's other links) go. Inside
- * the transaction the update holds.
+ * keeping what each does not write, and the parent's other children go, unlinked where the relation cascades `'persist'`
+ * alone, as do a junction's other links. Inside the transaction the update holds.
  */
 export async function replaceChildren<E extends object>(
   host: RelatedRowsHost,
@@ -184,7 +219,12 @@ async function replaceLinks<E extends object>(
     }
   }
   const isLinked = await whichListed(host, held);
-  await deleteUnlisted(host, held, isLinked, { hardDelete: true });
+  await dropUnlisted(
+    host,
+    held,
+    ($where) => host.querier.deleteMany(holder, { $where }, { hardDelete: true }),
+    isLinked,
+  );
   const links = ids.flatMap((id) =>
     listed.map((targetId) => ({ ...pointAt(parents, id), ...pointAt(members, targetId) })),
   );
@@ -194,7 +234,10 @@ async function replaceLinks<E extends object>(
   );
 }
 
-/** The rows a parent owns: those it does not list go, and the listed ones are saved pointing at it, each parent its own. */
+/**
+ * The rows a parent owns: those it does not list are deleted or unlinked, as its cascade says, and the listed ones
+ * saved pointing at it, each parent its own.
+ */
 async function replaceOwned<E extends object>(
   host: RelatedRowsHost,
   entity: Type<E>,
@@ -207,32 +250,39 @@ async function replaceOwned<E extends object>(
   const parents = parentJoins(relOpts, getMeta(entity).ids.length);
   // Pointed before they are told from the rest: a child may be keyed by its parent's key.
   const children = ids.flatMap((id) => rows.map((row) => ({ ...row, ...pointAt(parents, id) })));
-  const keyed = children.filter((row) => namesKey(meta, row));
-  const listed = distinctRows(keyed, meta.ids).map((row) => idOf(meta, row));
-  await deleteUnlisted(host, { holder, parents, ids, members: keyJoins(meta.ids), listed });
+  if (!leavesNoneOut(meta, parents, rows)) {
+    const keyed = children.filter((row) => namesKey(meta, row));
+    const listed = distinctRows(keyed, meta.ids).map((row) => idOf(meta, row));
+    const deletes = isCascadable('delete', relOpts.cascade);
+    const drop = async ($where: QueryWhere<object>) => {
+      if (deletes) {
+        await host.querier.deleteMany(holder, { $where });
+        // Asked first: an update no row takes would still fire its hooks, and be refused by a policy on the key.
+      } else if ((await host.read(holder, $where, meta.ids)).length) {
+        await host.unlink(holder, $where, unlinkingColumns(meta, parents));
+      }
+    };
+    await dropUnlisted(host, { holder, parents, ids, members: keyJoins(meta.ids), listed }, drop);
+  }
   await host.querier.saveMany(holder, children);
 }
 
 /**
- * Deletes the `held` rows no list names. A list past what one statement binds cannot be split under a `NOT IN`, so the
- * rows are read, and those `isListed` misses deleted: the database compares every key, since one spelled another way in
- * JavaScript would lose its row.
+ * Hands `drop` the `held` rows no list names. A list past what one statement binds cannot be split under a `NOT IN`, so
+ * the rows are read, and those `isListed` misses handed over: the database compares every key, since one spelled
+ * another way in JavaScript would lose its row.
  */
-async function deleteUnlisted(
+async function dropUnlisted(
   host: RelatedRowsHost,
   held: HeldRows,
+  drop: (where: QueryWhere<object>) => Promise<unknown>,
   isListed?: IsListed,
-  opts?: QueryOptions,
 ): Promise<void> {
   const { holder, parents, ids, members, listed } = held;
   if (host.keyLists(listed, members.length).length <= 1) {
     const except = listed.length ? [childrenExcept(members, listed)] : [];
     for (const batch of host.keyLists(ids, parents.length)) {
-      await host.querier.deleteMany(
-        holder,
-        { $where: whereAnd(undefined, [childrenOf(parents, batch), ...except]) },
-        opts,
-      );
+      await drop(whereAnd(undefined, [childrenOf(parents, batch), ...except]));
     }
     return;
   }
@@ -242,7 +292,7 @@ async function deleteUnlisted(
     const rows = await host.read(holder, childrenOf(parents, batch), columns);
     const gone = rows.filter((row) => !keeps(row));
     for (const some of host.keyLists(gone, columns.length)) {
-      await host.querier.deleteMany(holder, { $where: childrenOf(keyJoins(columns), some) }, opts);
+      await drop(childrenOf(keyJoins(columns), some));
     }
   }
 }

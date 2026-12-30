@@ -336,6 +336,39 @@ describe('what a write takes along', () => {
   });
 });
 
+it("should refuse an update of a 'persist' relation whose rows' key a client may not update, since it unlinks them", () => {
+  const Verse = defineEntity({
+    name: 'WiredVerse',
+    fields: { id: f.number().autoIncrement(), poemId: f.number().nullable().wire(['read', 'insert']) },
+  }).relations((rel) => ({ poem: () => rel.manyToOne(Poem, { references: (verse) => verse.poemId }) }));
+  const Poem = defineEntity({ name: 'WiredPoem', fields: { id: f.number().autoIncrement() } }).relations((rel) => ({
+    verses: () => rel.oneToMany(Verse, { mappedBy: (verse) => verse.poem, cascade: 'persist' }),
+  }));
+  const poems = servedOf(Poem, Verse);
+
+  expect(() => assertExposed(getMeta(Poem), 'updateMany', {}, { verses: [] }, poems)).toThrow(
+    "'verses.poemId' cannot be updated through this API",
+  );
+  expect(() => assertExposed(getMeta(Poem), 'insertOne', {}, { verses: [] }, poems)).not.toThrow();
+});
+
+it("should hold a relation cascading 'persist' alone to saving its rows, since an update deletes none", () => {
+  const Song = defineEntity({
+    name: 'WiredSong',
+    wire: ['read', 'insert', 'update'],
+    fields: { id: f.number().autoIncrement(), listId: f.number().nullable() },
+  }).relations((rel) => ({ list: () => rel.manyToOne(SongList, { references: (song) => song.listId }) }));
+  const SongList = defineEntity({ name: 'WiredSongList', fields: { id: f.number().autoIncrement() } }).relations(
+    (rel) => ({
+      songs: () => rel.oneToMany(Song, { mappedBy: (song) => song.list, cascade: 'persist' }),
+    }),
+  );
+
+  expect(() =>
+    assertExposed(getMeta(SongList), 'updateMany', {}, { songs: [] }, servedOf(SongList, Song)),
+  ).not.toThrow();
+});
+
 describe('a key no member has', () => {
   it('should be refused in a query, naming its place, and left to the querier to drop in a row', () => {
     const find = () => assertExposed(member, 'findMany', { $where: { $or: [{ pass_word: 'a' }] } }, undefined, served);

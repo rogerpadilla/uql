@@ -66,6 +66,8 @@ const MSSQL_FEATURES: SqlDialectFeatures = {
   reportsWrites: ['insert', 'update', 'delete', 'upsert'],
   nullsSortLowest: true,
   nullsOrdering: 'expression',
+  windowBesideRelations: true,
+  distinctPlacesNulls: false,
   textSearchReadsIndex: false,
   textScoreIndexes: false,
   orderedJsonAggregates: true,

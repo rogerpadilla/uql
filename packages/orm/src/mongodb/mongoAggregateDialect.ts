@@ -1,6 +1,6 @@
-import type { Document, Sort } from 'mongodb';
+import type { Document } from 'mongodb';
 import { underNoCaller } from '../context/context.js';
-import { SUM_COUNT_ALIAS } from '../dialect/aliases.js';
+import { SUM_COUNT_ALIAS, TEMP_FIELD } from '../dialect/aliases.js';
 import { getMeta } from '../entity/index.js';
 import { materializedView, queriedView, findField } from '../entity/metadata/lookup.js';
 import { assertAggregateColumns, type ParsedGroupEntry, parseGroupMap } from '../query/aggregate.js';
@@ -26,12 +26,14 @@ import { keepsColumn, subqueryAggregateOf, getKeys, hasKeys, isPlainObject } fro
 import { UqlUsageError } from '../util/uqlError.js';
 import type { FieldCodec } from '../util/valueCodec.js';
 import { assertNoRaw, allOf, isNullExpr } from './mongoConditionDialect.js';
+import { sortBy } from './mongoFilterDialect.js';
 import {
   type MongoAggregationPipelineEntry,
   type MongoRows,
   type Lookup,
   joinedPath,
-  mongoDirection,
+  unsetOf,
+  newLookup,
 } from './mongoPipeline.js';
 import { MongoReadDialect } from './mongoReadDialect.js';
 
@@ -87,15 +89,14 @@ export abstract class MongoAggregateDialect extends MongoReadDialect {
   ): MongoAggregationPipelineEntry<Document>[] {
     const meta = getMeta(entity);
     const { joins, where } = resolveGroupJoins(meta, q);
-    const matched: Lookup = { stages: [], temps: [] };
-    const match = this.matchStages(entity, where, opts, [], matched);
+    const matched = this.matched(entity, where, opts);
     const entries = parseGroupMap(q.$group, q.$select);
     const { groupId, accumulators, columns, lookups } = this.buildGroupSpec(meta, entries, joins, matched.temps);
     const pipeline: MongoAggregationPipelineEntry<Document>[] = [
-      ...match,
+      ...matched.stages,
       // What the `$group` reads off each matched row through a lookup, the temporaries it then drops.
       ...lookups,
-      ...this.lookupStages(meta, joins),
+      ...this.lookupStages(meta, joins).stages,
       { $group: { _id: hasKeys(groupId) ? groupId : null, ...accumulators } },
       // `$group` answers with `_id` even when grouping by nothing, and with what `columns` read to the end.
       { $project: { _id: 0, ...columns } },
@@ -118,17 +119,12 @@ export abstract class MongoAggregateDialect extends MongoReadDialect {
       }
     }
 
-    // $sort stage - by alias, since $group/$project already renamed everything
-    if (q.$sort) {
-      assertAggregateColumns(q.$sort, emitted, '$sort');
-      const sort = this.aliasSort(q.$sort);
-      if (hasKeys(sort)) {
-        pipeline.push({ $sort: sort });
-      }
-    }
-
-    pipeline.push(...this.pagerStages(q));
-    return pipeline;
+    // By alias, since $group/$project already renamed everything
+    const $sort: Record<string, unknown> = q.$sort ?? {};
+    assertAggregateColumns($sort, emitted, '$sort');
+    const ordering = sortBy(Object.entries($sort).map(([path, dir]) => ({ path, direction: parseSortDirection(dir) })));
+    const cleared = ordering.stages.length ? [TEMP_FIELD] : [];
+    return [...pipeline, ...this.sortStages(ordering), ...this.pagerStages(q), ...unsetOf(cleared)];
   }
 
   /**
@@ -153,7 +149,7 @@ export abstract class MongoAggregateDialect extends MongoReadDialect {
     const groupId: Record<string, string> = {};
     const accumulators: Record<string, Record<string, unknown>> = {};
     const columns: Record<string, unknown> = {};
-    const lookup: Lookup = { stages: [], temps: [...matched] };
+    const lookup = newLookup(matched);
 
     for (const entry of groupEntries) {
       // Aliases stay as the caller wrote them ($project maps them back); the *refs* address columns.
@@ -175,7 +171,7 @@ export abstract class MongoAggregateDialect extends MongoReadDialect {
         accumulators[entry.alias] = { $sum: read(1, 0) };
         continue;
       }
-      const ref = `$${this.columnOf(meta, field)}`;
+      const ref = `$${this.pathOf(meta, field)}`;
       if (entry.distinct) {
         accumulators[entry.alias] = { $addToSet: read(ref, '$$REMOVE') };
         // The set holds a null as a value, which a distinct count, as any `COUNT`, does not.
@@ -202,7 +198,7 @@ export abstract class MongoAggregateDialect extends MongoReadDialect {
     const { key, join } = groupPathField(joins, path);
     if (!join) {
       this.appendAggregateField(meta, key, lookup);
-      return this.columnOf(meta, key);
+      return this.pathOf(meta, key);
     }
     if (subqueryAggregateOf(findField(join.meta, key))) {
       throw new UqlUsageError(
@@ -282,18 +278,6 @@ export abstract class MongoAggregateDialect extends MongoReadDialect {
       }
     }
     return filter;
-  }
-
-  /**
-   * Aggregate results are keyed by `$group`/`$select` alias rather than by column, so an aggregate
-   * `$sort` addresses those aliases as-is - the same reason the SQL dialects sort by alias there.
-   */
-  private aliasSort(sort: Record<string, unknown>): Sort {
-    const normalized: Record<string, 1 | -1> = {};
-    for (const [alias, dir] of Object.entries(sort)) {
-      normalized[alias] = mongoDirection(parseSortDirection(dir));
-    }
-    return normalized;
   }
 
   /** An aggregate's rows with each column read as a find reads its field: {@link columnDecoder}. */

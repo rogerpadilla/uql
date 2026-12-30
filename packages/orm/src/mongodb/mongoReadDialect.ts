@@ -1,7 +1,13 @@
 import type { Document, Sort } from 'mongodb';
-import { relTempField, sortAggregateField, TEXT_SCORE_ALIAS, NEAREST_DISTANCE_ALIAS } from '../dialect/aliases.js';
+import {
+  TEMP_FIELD,
+  tempField,
+  sortAggregateField,
+  TEXT_SCORE_ALIAS,
+  NEAREST_DISTANCE_ALIAS,
+} from '../dialect/aliases.js';
 import { getMeta, relationOf, soleIdOf } from '../entity/index.js';
-import { queriedView, findField, findRelation } from '../entity/metadata/lookup.js';
+import { queriedView, findField, findMember, findRelation } from '../entity/metadata/lookup.js';
 import { isSelectList, normalizeScalarFieldSelection } from '../query/clauses.js';
 import { type QueryJoin, type QueryJoins, relationSortTerms, resolveQueryJoins } from '../query/queryJoins.js';
 import {
@@ -19,7 +25,6 @@ import {
   vectorCandidates,
 } from '../query/search.js';
 import type {
-  RelationAggregateSpec,
   EntityMeta,
   Query,
   StatementOptions,
@@ -31,7 +36,7 @@ import type {
   AbstractType,
 } from '../type/index.js';
 import { COUNT_RESULT_KEY } from '../type/query.js';
-import { subqueryAggregateOf, getKeys, hasKeys, omitKeys, someKey } from '../util/index.js';
+import { subqueryAggregateOf, hasKeys, isRecord, omitKeys, someKey } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { rawRefusal, assertReadable } from './mongoConditionDialect.js';
 import { MongoFilterDialect } from './mongoFilterDialect.js';
@@ -39,8 +44,10 @@ import {
   type MongoAggregationPipelineEntry,
   type MongoSortPlan,
   type Lookup,
-  mergeLookups,
+  newLookup,
+  fillsTemps,
   unsetOf,
+  joinField,
   relationField,
   joinedPath,
   ID_KEY,
@@ -50,16 +57,16 @@ import { vectorDistanceExpr } from './vectorDistance.js';
 /** How a read runs: its pipeline, or the ordering of the `find` cursor where one expresses it. */
 export type MongoRead = { readonly pipeline: MongoAggregationPipelineEntry<Document>[] } | { readonly sort: Sort };
 
-/** What a read pipeline contributes to {@link MongoReadDialect.readStages} beyond the query itself. */
-type MongoReadStages = {
-  /** Ordering, which runs after the lookups when it reads one of their fields. */
+/** What a read adds to the document it enters with: see {@link MongoReadDialect.readStages}. */
+type MongoReadParts = {
+  /** The stages finding its rows, the {@link tempField}s they fill not to be filled again. */
+  readonly found: Lookup;
   readonly sort: MongoSortPlan;
   readonly pager: MongoAggregationPipelineEntry<Document>[];
-  /** The scores the read answers as fields, a vector search's or a text search's; a temporary one leaves again. */
   readonly scores: readonly MongoScore[];
 };
 
-/** A score as a field: `value` computes it, a `$meta` or an expression. */
+/** A score as a field, a vector search's or a text search's: `value` computes it, a `$meta` or an expression. */
 type MongoScore = { readonly field: string; readonly value: Document; readonly temporary?: boolean };
 
 type ExtractedVectorSort<E> = {
@@ -67,6 +74,11 @@ type ExtractedVectorSort<E> = {
   readonly vectorSearch: QueryVectorSearch;
   readonly regularSort: QuerySortMap<E>;
 };
+
+/** Whether a join drops the rows it finds no match for, being `$required` or joining a relation that is. */
+function requiresMatch(join: QueryJoin, joins: QueryJoins): boolean {
+  return join.required || [...joins.values()].some((it) => it.parent === join && requiresMatch(it, joins));
+}
 
 /** Atlas rejects a `$vectorSearch` asking for more candidates than this. */
 const MAX_NUM_CANDIDATES = 10_000;
@@ -92,7 +104,7 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
     // Projected by column, not by field key; `normalizeId` maps them back on the way out.
     const projection = fields.reduce<Record<string, 0 | 1>>((acc, key) => {
       // A computed field that writes SQL has nothing in the document to project: refused when `$select`
-      // names it, skipped otherwise. A relation aggregate is already on the document, like any column.
+      // names it, skipped otherwise. A relation aggregate's `1` gives way to where `answerStages` reads it from.
       const field = findField(meta, key);
       if (field?.computed && !subqueryAggregateOf(field)) {
         if (key in select) {
@@ -113,53 +125,62 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
     return projection;
   }
 
-  /**
-   * The stages a `$sort` by a relation's aggregate needs - its size, or its row nearest a vector: one
-   * correlated `$lookup` reading it per parent, and the `$set` that lifts it onto the document as the
-   * field the `$sort` then orders by. A parent with no related row reads a zero tally and no distance.
-   */
+  /** The stages a `$sort` by a relation's aggregate needs: its size, or its row nearest a vector, where the `$sort` reads it. */
   private sortAggregateStages<E extends Document>(
     entity: AbstractType<E>,
     sort: QuerySortMap<E> | undefined,
-  ): Lookup & { readonly fields: string[] } {
+  ): MongoAggregationPipelineEntry<Document>[] {
     const meta = getMeta(entity);
-    const specs = Object.entries(sort ?? {}).flatMap(([key, value]) =>
-      findRelation(meta, key) ? relationSortTerms(key, key, value).aggregates.map(({ spec }) => spec) : [],
+    return Object.entries(sort ?? {}).flatMap(([key, value]) =>
+      findRelation(meta, key)
+        ? relationSortTerms(key, key, value).aggregates.flatMap(({ spec }) =>
+            this.aggregateStages(meta, spec, sortAggregateField(spec)),
+          )
+        : [],
     );
-    const fields = specs.map(sortAggregateField);
-    const lookups = specs.map((spec, index) =>
-      this.aggregateStages(meta, spec, relTempField('sort', fields[index]), fields[index]),
-    );
-    return { ...mergeLookups(lookups), fields };
   }
 
-  /** The relation aggregates a read projects or sorts by; its `$where` puts its own on the document. */
-  private aggregateKeys<E extends Document>(entity: AbstractType<E>, q: Query<E>): string[] {
-    const meta = getMeta(entity);
-    const projected = normalizeScalarFieldSelection(meta, isSelectList(q.$select) ? undefined : q.$select);
-    return [...projected, ...Object.keys(q.$sort ?? {})].filter((key) => subqueryAggregateOf(findField(meta, key)));
+  /** The relation aggregates a read sorts by, which it needs on the document before its page. */
+  private sortedAggregates<E>(meta: EntityMeta<E>, sort: object | undefined): string[] {
+    return Object.keys(sort ?? {}).filter((key) => subqueryAggregateOf(findField(meta, key)));
+  }
+
+  /** `found` with the relation aggregates `sort` orders by, computed for the rows it matched alone. */
+  private withSorted<E>(meta: EntityMeta<E>, found: Lookup, sort: object | undefined): Lookup {
+    for (const key of this.sortedAggregates(meta, sort)) {
+      this.appendAggregateField(meta, key, found);
+    }
+    return found;
+  }
+
+  /** The relation aggregates a read projects. */
+  private selectedAggregates<E>(meta: EntityMeta<E>, select: QuerySelectValue<E> | undefined): string[] {
+    const projected = normalizeScalarFieldSelection(meta, isSelectList(select) ? undefined : select);
+    return projected.filter((key) => subqueryAggregateOf(findField(meta, key)));
   }
 
   /**
-   * The lookups reading each to-many a query populates, and the tally of each `$count`, onto the fields
-   * its rows answer under, and the fields they parked a junction's pairings or a tally on taken back out.
+   * The lookups reading each to-many a query populates, the tally of each `$count` and each relation aggregate it
+   * selects but those `read` holds, which neither drop nor reorder a row, so they run over a page alone.
    * [The design](../../../../architecture/relations-in-one-statement.md).
    */
   private relationReadStages<E extends Document>(
     entity: AbstractType<E>,
     q: Query<E>,
+    read: readonly string[],
   ): MongoAggregationPipelineEntry<Document>[] {
     const meta = getMeta(entity);
-    const toMany = getRelationRequestSummary(meta, q.$populate).toManyKeys.map((relKey) =>
+    const selected = newLookup(read);
+    for (const key of this.selectedAggregates(meta, q.$select)) {
+      this.appendAggregateField(meta, key, selected);
+    }
+    const toMany = getRelationRequestSummary(meta, q.$populate).toManyKeys.flatMap((relKey) =>
       this.toManyLookup(meta, relKey, parseRelationAtKey(relKey, q.$populate).query),
     );
-    const counts = countedRelations(meta, q.$count).map(({ relKey, where }): Lookup => {
-      const temp = relTempField('count', relKey);
-      const spec: RelationAggregateSpec = { relation: relKey, op: '$count', where };
-      return this.aggregateStages(meta, spec, temp, `${COUNT_RESULT_KEY}.${relKey}`);
-    });
-    const { stages, temps } = mergeLookups([...toMany, ...counts]);
-    return [...stages, ...unsetOf(temps)];
+    const counts = countedRelations(meta, q.$count).flatMap(({ relKey, where }) =>
+      this.aggregateStages(meta, { relation: relKey, op: '$count', where }, tempField('count', relKey)),
+    );
+    return [...toMany, ...counts, ...selected.stages];
   }
 
   /**
@@ -167,37 +188,30 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
    * parent inside it. A many-to-many reads its targets, each once, by the ids its junction pairs the
    * parent with, parked in a temporary field of the parent's.
    */
-  private toManyLookup<E>(meta: EntityMeta<E>, relKey: RelationKey<E>, query: RelationQuery): Lookup {
+  private toManyLookup<E>(
+    meta: EntityMeta<E>,
+    relKey: RelationKey<E>,
+    query: RelationQuery,
+  ): MongoAggregationPipelineEntry<Document>[] {
     const relOpts = relationOf(meta, relKey);
     const relEntity = relOpts.entity();
     const relMeta = getMeta(relEntity);
     assertNoRelationText(relKey, query);
     const read = this.aggregationPipeline(relEntity, query);
     if (!relOpts.through) {
-      return {
-        stages: [this.lookupRows(relMeta, this.joinKeys(meta, relMeta, relOpts), read, relationField(relKey))],
-        temps: [],
-      };
+      return [this.lookupRows(relMeta, this.joinKeys(meta, relMeta, relOpts), read, relationField(relKey))];
     }
     const junction = this.junctionOf(meta, relOpts, relMeta, relOpts.through());
-    const temp = relTempField('rel', relKey);
-    return {
-      temps: [temp],
-      stages: [
-        this.lookupRows(
-          junction.meta,
-          junction.keys,
-          [...junction.scope, { $project: { [junction.target]: 1 } }],
-          temp,
-        ),
-        this.lookupRows(
-          relMeta,
-          { localField: `${temp}.${junction.target}`, foreignField: ID_KEY },
-          read,
-          relationField(relKey),
-        ),
-      ],
-    };
+    const temp = tempField('rel', relKey);
+    return [
+      this.lookupRows(junction.meta, junction.keys, [...junction.scope, { $project: { [junction.target]: 1 } }], temp),
+      this.lookupRows(
+        relMeta,
+        { localField: `${temp}.${junction.target}`, foreignField: ID_KEY },
+        read,
+        relationField(relKey),
+      ),
+    ];
   }
 
   /** Whether a `$sort` reads a relation, which is what forces the lookups to run before it. */
@@ -210,7 +224,7 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
   }
 
   /**
-   * How a read runs, its ordering and aggregates read once for both the routing and the run: the one place
+   * How a read runs, its ordering read once for both the routing and the run: the one place
    * deciding how a read is scored and ranked, a root vector search through Atlas.
    */
   public readPlan<E extends Document>(entity: AbstractType<E>, q: Query<E>, opts?: StatementOptions): MongoRead {
@@ -223,9 +237,8 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
       return { pipeline: this.vectorSearchPipeline(entity, q, vector, opts) };
     }
     const sort = this.sortPlan(entity, q);
-    const aggregates = this.aggregateKeys(entity, q);
-    return this.readsThroughPipeline(entity, q, sort, aggregates, opts)
-      ? { pipeline: this.scanPipeline(entity, q, opts, sort, aggregates, []) }
+    return this.readsThroughPipeline(entity, q, sort, opts)
+      ? { pipeline: this.scanPipeline(entity, q, opts, sort, []) }
       : { sort: sort.sort };
   }
 
@@ -237,18 +250,19 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
     entity: AbstractType<E>,
     q: Query<E>,
     sort: MongoSortPlan,
-    aggregates: readonly string[],
     opts: StatementOptions | undefined,
   ): boolean {
+    const meta = getMeta(entity);
     return (
       !!q.$distinct ||
       hasKeys(q.$count) ||
       populatesRelations(q.$populate) ||
       this.constrainsRelations(entity, q.$where, opts) ||
       this.sortsRelations(entity, q.$sort) ||
-      aggregates.length > 0 ||
+      this.sortedAggregates(meta, q.$sort).length > 0 ||
+      this.selectedAggregates(meta, q.$select).length > 0 ||
       // A placement is a field the pipeline adds and orders by; a `find` cursor can add none.
-      hasKeys(sort.fields) ||
+      sort.stages.length > 0 ||
       textSortOf(q.$sort) !== undefined
     );
   }
@@ -263,29 +277,23 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
     vectorSort: ExtractedVectorSort<E>,
     opts?: StatementOptions,
   ): MongoAggregationPipelineEntry<Document>[] {
-    // Atlas ranks the rows already, so the exact distance is computed only where something reads it: its
-    // `$project`, or the other keys, which only break its ties.
-    const tied = hasKeys(vectorSort.regularSort);
-    const nearest = (vectorSort.vectorSearch.$project !== undefined || tied) && this.nearestScore(entity, vectorSort);
-    const aggregates: Lookup = { stages: [], temps: [] };
-    for (const key of this.aggregateKeys(entity, q)) {
-      this.appendAggregateField(getMeta(entity), key, aggregates);
-    }
-    return [
-      this.buildVectorSearchStage(entity, vectorSort, q, opts),
-      ...aggregates.stages,
-      ...unsetOf(aggregates.temps),
-      ...this.readStages(entity, q, {
-        // `$vectorSearch` has already applied `$limit`, over the rows skipped here too.
-        pager: this.pagerStages({ $skip: q.$skip }),
-        sort: this.sortPlan(
-          entity,
-          { ...q, $sort: vectorSort.regularSort },
-          nearest && tied ? nearest.field : undefined,
-        ),
-        scores: nearest ? [nearest] : [],
-      }),
-    ];
+    // Atlas ranks the rows already, so the exact distance is computed only where something reads it: its `$project`, or
+    // an ordering of its own, by the other keys, which only break its ties, or of distinct rows, whose group keeps none.
+    const ranks = hasKeys(vectorSort.regularSort) || !!q.$distinct;
+    const nearest = (vectorSort.vectorSearch.$project !== undefined || ranks) && this.nearestScore(entity, vectorSort);
+    const found = newLookup();
+    found.stages.push(this.buildVectorSearchStage(entity, vectorSort, q, opts));
+    return this.readStages(entity, q, {
+      found: this.withSorted(getMeta(entity), found, q.$sort),
+      // `$vectorSearch` has already applied `$limit`, over the rows skipped here too.
+      pager: this.pagerStages({ $skip: q.$skip }),
+      sort: this.sortPlan(
+        entity,
+        { ...q, $sort: vectorSort.regularSort },
+        nearest && ranks ? nearest.field : undefined,
+      ),
+      scores: nearest ? [nearest] : [],
+    });
   }
 
   /** A read as a pipeline, whether or not a `find` cursor would express it. */
@@ -298,16 +306,15 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
     const vector = this.extractVectorSort(q.$sort);
     const nearest = vector && this.nearestScore(entity, vector);
     const sort = this.sortPlan(entity, vector ? { ...q, $sort: vector.regularSort } : q, nearest?.field);
-    return this.scanPipeline(entity, q, opts, sort, this.aggregateKeys(entity, q), nearest ? [nearest] : []);
+    return this.scanPipeline(entity, q, opts, sort, nearest ? [nearest] : []);
   }
 
-  /** The pipeline of a read no `$vectorSearch` enters, given its ordering, aggregates and vector score. */
+  /** The pipeline of a read no `$vectorSearch` enters, given its ordering and vector score. */
   private scanPipeline<E extends Document>(
     entity: AbstractType<E>,
     q: Query<E>,
     opts: StatementOptions | undefined,
     sort: MongoSortPlan,
-    aggregates: readonly string[],
     nearest: readonly MongoScore[],
   ): MongoAggregationPipelineEntry<Document>[] {
     // Sorted as a field, which goes either way where a `$meta` sort only descends.
@@ -318,10 +325,8 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
         ? [{ field: text.project ?? TEXT_SCORE_ALIAS, value: { $meta: 'textScore' }, temporary: !text.project }]
         : []),
     ];
-    return [
-      ...this.matchStages(entity, q.$where, opts, aggregates),
-      ...this.readStages(entity, q, { sort, pager: this.pagerStages(q), scores }),
-    ];
+    const found = this.withSorted(getMeta(entity), this.matched(entity, q.$where, opts), q.$sort);
+    return this.readStages(entity, q, { found, sort, pager: this.pagerStages(q), scores });
   }
 
   /** A vector search's exact distance, by its metric, as a score to rank by: its `$project`, else a temporary field. */
@@ -335,98 +340,85 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
   }
 
   /**
-   * What a read runs after its entry stage, in the one order that works: the lookups, then the sort and
-   * page that may read them, then the projection. Shared with the `$vectorSearch` pipeline.
+   * A read's pipeline, in the one order that works: its rows found, the lookups an ordering or a `$required` relation
+   * reads, the sort and page, what the page's rows alone need, and the answer. What it computes for itself is under
+   * {@link TEMP_FIELD}, wherever computed, so one removal at the end takes out all the answer does not leave behind.
    */
   private readStages<E extends Document>(
     entity: AbstractType<E>,
     q: Query<E>,
-    extra: MongoReadStages,
+    { found, sort: ordering, pager, scores }: MongoReadParts,
   ): MongoAggregationPipelineEntry<Document>[] {
     const meta = getMeta(entity);
     const joins = resolveQueryJoins(meta, q);
-    // The value an ordering by a relation's aggregate reads, and the field it parks it on: both belong
-    // with the lookups, since the `$sort` right after them is what they exist for.
-    const aggregated = this.sortAggregateStages(entity, q.$sort);
-    const ordering = extra.sort;
-    const lookups = [...this.lookupStages(meta, joins), ...aggregated.stages];
-    // Each to-many and each `$count`, which neither drop nor reorder a row, so they read the page alone.
-    const related = this.relationReadStages(entity, q);
+    const joined = this.lookupStages(meta, joins, { ...q.$sort });
+    const lookups = [...joined.stages, ...this.sortAggregateStages(entity, q.$sort)];
+    const related = this.relationReadStages(entity, q, found.temps);
     const sort = this.sortStages(ordering);
-    const { pager, scores } = extra;
-
-    // The score becomes a real field before anything reads it, so the lookups, the sort and the projection
-    // that follow treat it like any other; merged into the query's own projection rather than standing in
-    // for one, since a query that asked for no columns wants the whole document as well.
-    for (const score of scores) {
-      if (!score.temporary) {
-        this.assertProjectable(meta, score.field);
-      }
+    const projected = scores.filter((score) => !score.temporary).map((score) => score.field);
+    for (const field of projected) {
+      this.assertProjectable(meta, field);
     }
+    // The score becomes a real field before anything reads it, so what follows treats it like any other.
     const scored = scores.length
       ? [{ $addFields: Object.fromEntries(scores.map((score) => [score.field, score.value])) }]
       : [];
-    const unscored = unsetOf(scores.filter((score) => score.temporary).map((score) => score.field));
-    const projection = this.pipelineProjection(entity, q);
-    const projected =
-      projection && scores.length
-        ? { ...projection, ...Object.fromEntries(scores.map((score) => [score.field, 1 as const])) }
-        : projection;
-    const project = projected ? [{ $project: projected }] : [];
-
-    // A `$lookup` the ordering asked for puts a field on the document the caller never requested,
-    // which is the one way this differs from a SQL join. Taken back out once the `$sort` that needed
-    // it has run, so ordering by an unpopulated relation costs the same nothing it does there.
-    const sortOnly = [...joins.values()].filter((join) => !join.projected);
-    const dropped = [
-      ...sortOnly.map((join) => joinedPath(join)),
-      ...aggregated.temps,
-      ...aggregated.fields,
-      ...ordering.fields,
-    ];
-    const unset = unsetOf(dropped);
-
-    // The grouping collapses rows onto the columns it projects, which leaves nothing for an ordering
-    // that reads a lookup those columns do not carry. Refused rather than answered all-equal, and in
-    // the same terms the SQL dialects refuse `SELECT DISTINCT` ordered by an unselected column.
-    if (q.$distinct && aggregated.fields.length) {
-      throw new UqlUsageError(
-        `cannot $sort by a relation's aggregate with $distinct: the grouping keeps only the columns it projects`,
-      );
-    }
-    if (q.$distinct && scores.some((score) => score.temporary)) {
-      throw new UqlUsageError(
-        'cannot $sort by a vector distance or text score with $distinct unless it is projected: the grouping keeps only the columns it projects',
-      );
-    }
-    if (q.$distinct && sortOnly.length) {
-      throw new UqlUsageError(
-        `cannot $sort by relation '${sortOnly[0].path}' with $distinct unless '${sortOnly[0].path}' is populated: the grouping keeps only the columns it projects`,
-      );
-    }
+    const answer = this.answerStages(entity, q, projected);
 
     // `$distinct` inverts the usual order twice over: the projection decides which columns make two
     // rows the same, so it has to run *before* the grouping, and the grouping collapses rows, so the
     // ordering and the page have to run after it to address the set the caller actually receives.
-    const dedup = q.$distinct ? this.distinctStages(projected) : [];
-    if (dedup.length) {
-      return [...scored, ...lookups, ...related, ...project, ...dedup, ...sort, ...pager, ...unset, ...unscored];
+    const dedup = q.$distinct ? this.distinctStages(answer) : [];
+    if (dedup.length && projected.length < scores.length) {
+      throw new UqlUsageError(
+        'cannot $sort by a vector distance or text score with $distinct unless it is projected: distinct rows are ordered only by selected columns',
+      );
     }
 
     // A `$required` relation drops parents when it unwinds, and an ordering may read a field only a
     // lookup produces: either one puts the lookups first, as an INNER JOIN does. Otherwise paging
     // first is equivalent and spares the lookups the rows it cuts.
     const lookupsFirst =
-      this.sortsRelations(entity, q.$sort) ||
-      lookups.some((stage) => stage.$unwind?.preserveNullAndEmptyArrays === false);
-    return [
-      ...scored,
-      ...(lookupsFirst ? [...lookups, ...sort, ...pager] : [...sort, ...pager, ...lookups]),
-      ...related,
-      ...unset,
-      ...project,
-      ...unscored,
-    ];
+      this.sortsRelations(entity, q.$sort) || [...joins.values()].some((join) => requiresMatch(join, joins));
+    const stages = dedup.length
+      ? [...found.stages, ...scored, ...lookups, ...related, ...answer, ...dedup, ...sort, ...pager]
+      : [
+          ...found.stages,
+          ...scored,
+          ...(lookupsFirst ? [...lookups, ...sort, ...pager] : [...sort, ...pager, ...lookups]),
+          ...related,
+          ...answer,
+        ];
+    // A projection leaves the pipeline's own values behind by naming none of them, so only what runs after it adds any.
+    const unprojected = dedup.length ? sort : q.$select ? [] : stages;
+    return [...stages, ...unsetOf([...(fillsTemps(unprojected) ? [TEMP_FIELD] : []), ...joined.temps])];
+  }
+
+  /**
+   * What a row answers with, off what its pipeline computed: each relation aggregate and `$count` under its own name,
+   * and, where the query narrows, nothing it did not ask for but `kept`.
+   */
+  private answerStages<E extends Document>(
+    entity: AbstractType<E>,
+    q: Query<E>,
+    kept: readonly string[],
+  ): MongoAggregationPipelineEntry<Document>[] {
+    const meta = getMeta(entity);
+    const aggregates = this.selectedAggregates(meta, q.$select).map((key) => [
+      this.columnOf(meta, key),
+      `$${this.pathOf(meta, key)}`,
+    ]);
+    const counts = countedRelations(meta, q.$count).map(({ relKey }) => [relKey, `$${tempField('count', relKey)}`]);
+    const computed: Record<string, unknown> = {
+      ...Object.fromEntries(aggregates),
+      ...(counts.length && { [COUNT_RESULT_KEY]: Object.fromEntries(counts) }),
+    };
+    if (!q.$select) {
+      return hasKeys(computed) ? [{ $addFields: computed }] : [];
+    }
+    const relations = getRelationRequestSummary(meta, q.$populate).requestedKeys.map(relationField);
+    const fields = Object.fromEntries([...relations, ...kept].map((field) => [field, 1]));
+    return [{ $project: { ...this.select(entity, q.$select), ...computed, ...fields } }];
   }
 
   /**
@@ -435,11 +427,11 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
    * level. A query that projects nothing selects every column, primary key included, so there is
    * nothing to collapse: `SELECT DISTINCT *` collapses nothing either.
    */
-  private distinctStages(projection?: Record<string, 0 | 1>): MongoAggregationPipelineEntry<Document>[] {
-    if (!projection) {
-      return [];
-    }
-    const keys = getKeys(projection).filter((key) => projection[key] === 1);
+  private distinctStages(
+    answer: readonly MongoAggregationPipelineEntry<Document>[],
+  ): MongoAggregationPipelineEntry<Document>[] {
+    const projection = answer[0]?.$project ?? {};
+    const keys = Object.keys(projection).filter((key) => projection[key] !== 0);
     if (!keys.length) {
       return [];
     }
@@ -448,37 +440,17 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
   }
 
   /**
-   * The projection a narrowing query asks for, widened by what the pipeline produced (each populated
-   * relation and the tallies); last, once the lookups have read the join keys.
-   */
-  private pipelineProjection<E extends Document>(
-    entity: AbstractType<E>,
-    q: Query<E>,
-  ): Record<string, 0 | 1> | undefined {
-    if (!q.$select) {
-      return undefined;
-    }
-    const projection = this.select(entity, q.$select);
-    const meta = getMeta(entity);
-    for (const relKey of getRelationRequestSummary(meta, q.$populate).requestedKeys) {
-      projection[relationField(relKey)] = 1;
-    }
-    if (q.$count) {
-      projection[COUNT_RESULT_KEY] = 1;
-    }
-    return projection;
-  }
-
-  /**
-   * The `$lookup`/`$unwind` pair for each relation joined below `parent`, its own relations nested
-   * inside its pipeline and resolved before the projection that reads them.
+   * The `$lookup`/`$unwind` pair for each relation joined below `parent`, its own relations nested inside its
+   * pipeline. A row keeps its own {@link TEMP_FIELD} for `sort`, the outer ordering at this level, to read: the `temps`,
+   * to be taken out once that has run.
    */
   protected lookupStages<P>(
     parentMeta: EntityMeta<P>,
     joins: QueryJoins,
+    sort: Readonly<Record<string, unknown>> = {},
     parent?: QueryJoin,
-  ): MongoAggregationPipelineEntry<Document>[] {
-    const pipeline: MongoAggregationPipelineEntry<Document>[] = [];
+  ): Lookup {
+    const { stages, temps } = newLookup();
 
     // Every join at this level hangs off `parent`, so its metadata is `parentMeta` - no branch, and
     // no union of two unrelated entity types to resolve the join column through.
@@ -490,38 +462,51 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
       // filters and policies apply even to a bare `$populate: { rel: true }`,
       // and the caller's bypass never reaches them, exactly like the SQL dialects' JOIN ON-clause filters.
       assertNoRelationText(join.path, join.query);
-      // The relation's own projection runs inside the lookup, where its keys resolve against the
-      // related entity. Left out, `$populate: { rel: { $select } }` returned all of `rel`'s columns.
-      const relationProjection = this.pipelineProjection(join.entity, join.query);
-      // A joined document keeps its own id, as on the SQL dialects: included, since a projection of the key alone
-      // would be left empty, which MongoDB refuses.
-      if (relationProjection) {
-        relationProjection[ID_KEY] = 1;
-      }
-
-      const lookupPipeline = [
-        ...this.matchStages(join.entity, join.query.$where),
-        ...this.lookupStages(join.meta, joins, join),
-        ...this.relationReadStages(join.entity, join.query),
-        ...(relationProjection ? [{ $project: relationProjection }] : []),
+      const nestedSort = sort[join.key];
+      const sorted = isRecord(nestedSort) ? nestedSort : {};
+      const nested = this.lookupStages(join.meta, joins, sorted, join);
+      const matched = this.withSorted(join.meta, this.matched(join.entity, join.query.$where), sorted);
+      const rows = [
+        ...matched.stages,
+        ...nested.stages,
+        ...this.relationReadStages(join.entity, join.query, matched.temps),
+        ...this.carriedStages(join, sorted),
       ];
-
-      pipeline.push(
-        this.lookupRows(
-          join.meta,
-          this.joinKeys(parentMeta, join.meta, join.relation),
-          lookupPipeline,
-          relationField(join.key),
-        ),
+      const kept = fillsTemps(rows) && (!join.query.$select || hasKeys(sorted));
+      // A joined row keeps its id, as on the SQL dialects.
+      const answer = this.answerStages(join.entity, join.query, kept ? [ID_KEY, TEMP_FIELD] : [ID_KEY]);
+      const field = joinField(join);
+      stages.push(
+        this.lookupRows(join.meta, this.joinKeys(parentMeta, join.meta, join.relation), [...rows, ...answer], field),
+        // A `$required` relation drops parents with no match, as an INNER JOIN does, those of the relations it joins too.
+        { $unwind: { path: `$${field}`, preserveNullAndEmptyArrays: !requiresMatch(join, joins) } },
       );
-
-      // `$required` drops parents with no match, the aggregation equivalent of an INNER JOIN.
-      pipeline.push({
-        $unwind: { path: `$${relationField(join.key)}`, preserveNullAndEmptyArrays: !join.required },
-      });
+      // A row no `$populate` asked for is itself one of the pipeline's own values, and goes with them.
+      if (join.projected) {
+        temps.push(...(kept ? [`${joinedPath(join)}.${TEMP_FIELD}`] : []), ...nested.temps);
+      }
     }
 
-    return pipeline;
+    return { stages, temps };
+  }
+
+  /** The columns `sort` reads of a joined row its own `$select` narrows, put where {@link joinedSortPath} reads them. */
+  private carriedStages(
+    { meta, query }: QueryJoin,
+    sort: Readonly<Record<string, unknown>>,
+  ): MongoAggregationPipelineEntry<Document>[] {
+    if (!query.$select) {
+      return [];
+    }
+    const carried = Object.keys(sort).flatMap((key) => {
+      const member = findMember(meta, key);
+      if (!member || member.kind === 'relation' || subqueryAggregateOf(member.field)) {
+        return [];
+      }
+      const column = this.columnOf(meta, member.key);
+      return [[tempField('key', column), `$${column}`]];
+    });
+    return carried.length ? [{ $addFields: Object.fromEntries(carried) }] : [];
   }
 
   /**

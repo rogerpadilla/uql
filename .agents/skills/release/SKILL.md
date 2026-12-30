@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 1. **Review**: run the `review` skill. Here a fix is pinned by exact SQL in a dialect spec, or cross-backend behaviour in the shared suite; a public API change updates the [`uql-orm` skill](../uql-orm/SKILL.md). `bun run check` needs the databases up (`docker compose up -d --wait`).
 2. **Changelog**: compress the last entry to what users need, related bullets unified. Head it with the version the bump will produce, dated today.
-3. **Level**: semver since 1.0. **Patch** for fixes and changes to anything undocumented, **minor** for new API, **major** only when code written from the docs stops working, which is also what earns an upgrade-guide step; a `**Breaking:**` bullet only as the changelog header says. A caret takes every minor and patch (`^1.2.0` is `<2.0.0`), so both reach users unasked: never ship a documented break in either.
+3. **Level**: **patch** for fixes and changes to anything undocumented, **minor** for new API or where code written from the docs has to change, **major** only for a large redesign. A caret takes every minor and patch (`^1.2.0` is `<2.0.0`), so both reach users unasked: never ship a documented break in a patch, and in a minor give it a `**Breaking:**` bullet, the changelog entry's first line and an upgrade-guide step.
 4. **Commit** the change.
 5. **Bump, tag, push, GitHub Release**:
    ```sh

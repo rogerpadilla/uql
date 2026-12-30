@@ -78,6 +78,26 @@ export function describeTextSearch(
       await pool.end();
     }, provisioningTimeout);
 
+    it('should count distinct rows by the relevance their sort projects', async () => {
+      await pool.insertMany(TextDoc, [
+        { title: 'badger', bodyText: null },
+        { title: 'badger', bodyText: 'a badger badger badger sett' },
+      ]);
+      onTestFinished(async () => {
+        await pool.deleteMany(TextDoc, { $where: { title: 'badger' } });
+      });
+
+      const [rows, total] = await pool.findManyAndCount(TextDoc, {
+        $select: { title: true },
+        $distinct: true,
+        $where: { $text: { $value: 'badger' } },
+        $sort: { $text: { $order: 'desc', $project: 'relevance' } },
+      });
+
+      expect(rows).toHaveLength(2);
+      expect(total).toBe(2);
+    });
+
     it('should rank rows by relevance to the search', async () => {
       expect(await search('otter')).toEqual(['otter', 'heron']);
     });

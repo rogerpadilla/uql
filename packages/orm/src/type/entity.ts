@@ -589,6 +589,10 @@ export type MethodKey<E> = {
  */
 export type EntityGetter<E = object> = () => Type<E>;
 
+/**
+ * What a write reaches of a relation's rows: `'persist'` saves them, an update unlinking those it leaves out, and
+ * `'delete'` deletes them with their parent. `true` is both, an update deleting those it leaves out.
+ */
 export type CascadeType = 'persist' | 'delete';
 
 /**

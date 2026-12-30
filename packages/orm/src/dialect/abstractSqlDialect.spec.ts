@@ -1,13 +1,40 @@
 import { describe, expect, it } from 'vitest';
-import { Computed, Entity, f, Field, getMeta } from '../entity/index.js';
+import { Computed, Entity, f, Field, getMeta, ManyToOne, OneToMany } from '../entity/index.js';
+import { MsSqlDialect } from '../mssql/mssqlDialect.js';
 import { SnakeCaseNamingStrategy } from '../namingStrategy/index.js';
-import { Company, Item, ItemAdjustment, MeasureUnitCategory, Tax, User, VectorItem } from '../test/index.js';
-import type { QueryContext, SqlDialectFeatures, SqlDialectName } from '../type/index.js';
+import { PostgresDialect } from '../postgres/postgresDialect.js';
+import {
+  Company,
+  Item,
+  ItemAdjustment,
+  MeasureUnit,
+  MeasureUnitCategory,
+  Tax,
+  User,
+  VectorItem,
+} from '../test/index.js';
+import type { Query, QueryContext, SqlDialectFeatures, SqlDialectName, Type } from '../type/index.js';
 import { aliasOf, memberRefs, sql, refs, tableOf } from '../util/index.js';
 import { AbstractSqlDialect } from './abstractSqlDialect.js';
 import { DECODERS } from './hydrateColumn.js';
 import { MYSQL_FEATURES } from './mysqlLikeSqlDialect.js';
 import { type RelationRows } from './readSqlDialect.js';
+
+@Entity({ indexes: (doc, index) => [index([doc.title], { type: 'fulltext' })] })
+class ScoredDoc {
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.string().nullable()) title?: string | null;
+  @Field(f.vector(1).nullable()) vec?: number[] | null;
+  @OneToMany(() => ScoredLine, { mappedBy: (line) => line.doc }) lines?: ScoredLine[];
+  @Computed((doc) => doc.lines.count()) readonly lineCount?: number;
+}
+
+@Entity()
+class ScoredLine {
+  @Field(f.number().autoIncrement()) id?: number;
+  @Field(f.references(() => ScoredDoc).nullable()) docId?: number | null;
+  @ManyToOne(() => ScoredDoc, { references: (line) => line.docId }) doc?: ScoredDoc;
+}
 
 class TestSqlDialect extends AbstractSqlDialect {
   override readonly dialectName: SqlDialectName = 'mysql';
@@ -1207,6 +1234,59 @@ describe('AbstractSqlDialect', () => {
       });
       expect(ctx.sql).toBe(`SELECT DISTINCT \`email\` FROM \`User\`${pgr(10, 5, false)}`);
       expect(ctx.values).toEqual([]);
+    });
+
+    describe('ordered by what SELECT DISTINCT refuses to order by', () => {
+      const mssql = new MsSqlDialect();
+      const findOn = <E extends object>(on: AbstractSqlDialect, entity: Type<E>, q: Query<E>) => {
+        const ctx = on.createContext();
+        on.find(ctx, entity, { ...q, $distinct: true });
+        return ctx.sql;
+      };
+
+      it('should order and page the distinct rows from outside, by the names they answer under', () => {
+        const $select = { name: true } as const;
+        expect(findOn(mssql, MeasureUnitCategory, { $select, $sort: { name: 'ascNullsLast' }, $limit: 2 })).toBe(
+          'SELECT "name" FROM (SELECT DISTINCT "name" FROM "MeasureUnitCategory" WHERE "deletedAt" IS NULL) "_uql_rows"' +
+            ' ORDER BY CASE WHEN "name" IS NULL THEN 1 ELSE 0 END, "name" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY',
+        );
+      });
+
+      it('should order by a joined column and by a projected score', () => {
+        expect(
+          findOn(mssql, MeasureUnit, {
+            $select: { id: true },
+            $populate: { category: { $select: { name: true } } },
+            $sort: { category: { name: 'ascNullsLast' } },
+          }),
+        ).toMatch(/"_uql_rows" ORDER BY .*"category\.name"$/);
+        expect(
+          findOn(new PostgresDialect(), ScoredDoc, {
+            $select: { lineCount: true },
+            $where: { $text: { $value: 'x' } },
+            $sort: { vec: { $vector: [1], $project: 'far' }, $text: { $order: 'desc', $project: 'fit' }, lineCount: 1 },
+          }),
+        ).toMatch(/"_uql_rows" ORDER BY "far", "fit" DESC, "lineCount"$/);
+      });
+
+      it('should leave to the engine an ordering by what the rows do not answer', () => {
+        const $sort = { name: 'ascNullsLast' } as const;
+        expect(findOn(mssql, MeasureUnitCategory, { $select: { id: true }, $sort })).not.toContain('_uql_rows');
+        expect(findOn(mssql, MeasureUnitCategory, { $select: [sql`1`], $sort })).not.toContain('_uql_rows');
+        expect(
+          findOn(new PostgresDialect(), ScoredDoc, {
+            $select: { lineCount: true },
+            $sort: { vec: { $vector: [1] }, lineCount: 1 },
+          }),
+        ).not.toContain('_uql_rows');
+        expect(
+          findOn(new PostgresDialect(), ScoredDoc, {
+            $select: { lineCount: true },
+            $where: { $text: { $value: 'x' } },
+            $sort: { $text: 'desc', lineCount: 1 },
+          }),
+        ).not.toContain('_uql_rows');
+      });
     });
   });
 });

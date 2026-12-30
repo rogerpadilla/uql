@@ -39,6 +39,8 @@ export class CockroachDialect extends PgLikeSqlDialect {
   override readonly features: SqlDialectFeatures = {
     ...PG_FEATURES,
     nullsSortLowest: true,
+    windowBesideRelations: false,
+    distinctPlacesNulls: false,
     triggers: { ...PG_FEATURES.triggers, fires: 'eachRowIf', deferrable: false, transitionTables: false },
     namedLocks: 'journal',
     rowSecurity: { subqueries: false },

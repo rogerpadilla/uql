@@ -61,6 +61,8 @@ export const MYSQL_FEATURES: SqlDialectFeatures = {
   reportsWrites: [],
   nullsSortLowest: true,
   nullsOrdering: 'expression',
+  windowBesideRelations: true,
+  distinctPlacesNulls: true,
   textSearchReadsIndex: true,
   textScoreIndexes: true,
   orderedJsonAggregates: true,
@@ -268,9 +270,9 @@ export abstract class MysqlLikeSqlDialect extends AbstractSqlDialect {
     return this.settled(ctx, entity, q, (statement) => super.find(statement, entity, q, opts, totalAlias));
   }
 
-  /** A `$distinct` read's count, which reads the relations the read does. */
-  override countDistinct<E>(ctx: QueryContext, entity: AbstractType<E>, q: Query<E>, opts?: QueryOptions) {
-    this.settled(ctx, entity, q, (statement) => super.countDistinct(statement, entity, q, opts));
+  /** A read's count, which reads the relations the read does. */
+  override countRead<E>(ctx: QueryContext, entity: AbstractType<E>, q: Query<E>, opts?: QueryOptions) {
+    this.settled(ctx, entity, q, (statement) => super.countRead(statement, entity, q, opts));
   }
 
   private settled<E, T>(ctx: QueryContext, entity: AbstractType<E>, q: Query<E>, build: (ctx: QueryContext) => T): T {

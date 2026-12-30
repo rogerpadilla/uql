@@ -71,9 +71,9 @@ import { QuerierSession } from './querierSession.js';
 import {
   deleteChildren,
   insertChildren,
-  ownedRelations,
   type RelatedRowsHost,
   replaceChildren,
+  replacedRelations,
   writeHeldReferences,
   writesRelations,
 } from './relatedRows.js';
@@ -928,8 +928,8 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
   }
 
   /**
-   * The write every update runs, matching the version `lockKey` names where one is being held. Only a
-   * restore passes none: it writes no content, so there is no update of anyone's to lose. A versioned row is
+   * The write every update runs, matching the version `lockKey` names where one is being held. Only
+   * {@link updateUnlocked} passes none, its caller having read no version. A versioned row is
    * named by its one id in `q`, so the lock path writes `q` and ignores `settled`. Elsewhere `settled` names
    * the rows to write, in batches the engine's bind budget allows.
    */
@@ -942,8 +942,8 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
     settled?: EntityId<E>[],
   ): Promise<number> {
     const meta = getMeta(entity);
+    const relKeys = replacedRelations(meta, row);
     const held = await this.prepareUpdate(entity, row);
-    const relKeys = ownedRelations(meta).filter((key) => row[key] !== undefined);
     if (lockKey) {
       return this.updateVersioned(entity, q, row, opts, lockKey, held, !!relKeys.length);
     }
@@ -1049,6 +1049,12 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
   private get related(): RelatedRowsHost {
     return (this.#related ??= {
       querier: this,
+      unlink: (entity, $where, columns) => {
+        const { version } = getMeta(entity);
+        const cleared = Object.fromEntries(columns.map((column) => [column, null]));
+        const moved = version ? { ...cleared, [version]: { $inc: 1 } } : cleared;
+        return this.updateUnlocked(entity, { $where }, moved, { access: 'update' });
+      },
       keyLists: (rows, keyCount) => this.keyLists(rows, keyCount),
       read: (entity, $where, keys) => {
         const $select = Object.fromEntries(keys.map((key) => [key, true]));
@@ -1141,11 +1147,20 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
       throw new UqlUsageError(`'${entity.name}' has not enabled 'softDelete'`);
     }
     const $where = whereWith(meta.softDelete, { $ne: null }, q.$where);
-    // No version: a restore only undoes the stamp a delete left, which takes none either, and two of
-    // them racing agree on the result anyway. A lock is for content, and a restore writes none.
-    return this.hooked(entity, 'Update', [{ [meta.softDelete]: null }], ([row]) =>
-      this.updateRows(entity, { ...q, $where }, row, UPDATING_DELETED, undefined),
-    );
+    return this.updateUnlocked(entity, { ...q, $where }, { [meta.softDelete]: null }, UPDATING_DELETED);
+  }
+
+  /**
+   * An update carrying no version its caller read, a restore or an unlinking: two of either racing agree on the result.
+   * A restore leaves a versioned row's version as the delete did; an unlinking moves it on, so no stale copy undoes it.
+   */
+  private updateUnlocked<E extends object>(
+    entity: Type<E>,
+    q: QuerySearch<E>,
+    payload: object,
+    opts: StatementOptions,
+  ): Promise<number> {
+    return this.hooked(entity, 'Update', [payload], ([row]) => this.updateRows(entity, q, row, opts, undefined));
   }
 
   upsertOne<

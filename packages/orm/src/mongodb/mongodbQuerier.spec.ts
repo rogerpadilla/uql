@@ -396,10 +396,10 @@ describe('MongodbQuerier vector search', () => {
 
     const pipeline = pipelineOf(aggregate.mock.calls);
     expect(pipeline).toContainEqual({
-      $addFields: { _uql_nearest: vectorDistanceExpr('embedding', [1, 2, 3], 'cosine') },
+      $addFields: { '_uql_temp.score_nearest': vectorDistanceExpr('embedding', [1, 2, 3], 'cosine') },
     });
-    expect(pipeline).toContainEqual({ $sort: { _uql_nearest: 1, title: -1 } });
-    expect(pipeline.at(-1)).toEqual({ $unset: ['_uql_nearest'] });
+    expect(pipeline).toContainEqual({ $sort: { '_uql_temp.score_nearest': 1, title: -1 } });
+    expect(pipeline.at(-1)).toEqual({ $unset: ['_uql_temp'] });
   });
 
   /** Atlas can rank only by its index's metric, so a search asking for another is refused, not answered by that one. */
@@ -594,7 +594,7 @@ describe('MongodbQuerier findManyStream', () => {
     }
 
     expect(find).not.toHaveBeenCalled();
-    expect(pipelineOf(aggregate.mock.calls)).toContainEqual({ $sort: { '_uql_joined_author.name': 1 } });
+    expect(pipelineOf(aggregate.mock.calls)).toContainEqual({ $sort: { '_uql_temp.join_author.name': 1 } });
   });
 });
 

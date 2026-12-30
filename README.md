@@ -133,7 +133,7 @@ The same queries run from the browser too: [serve them over HTTP, tRPC or oRPC](
 
 ## Get started
 
-UQL is stable: since [1.0](https://uql-orm.dev/blog/uql-1), a change that breaks code written from the docs takes a major version.
+UQL is stable: since [1.0](https://uql-orm.dev/blog/uql-1), a patch never breaks code written from the docs. A minor rarely does, and then the [changelog](CHANGELOG.md) opens with it and the [upgrade guide](https://uql-orm.dev/upgrade-guide) says what to change. A major is kept for a large redesign.
 
 Follow the [Quick Start](https://uql-orm.dev/getting-started), or [switch from](https://uql-orm.dev/switching-to-uql) Prisma, Drizzle, TypeORM or MikroORM. The [examples](https://github.com/rogerpadilla/uql/tree/main/examples) are runnable apps on Node, Bun, Next.js and Cloudflare D1, each checked in CI.
 

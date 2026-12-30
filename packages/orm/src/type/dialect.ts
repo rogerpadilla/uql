@@ -207,6 +207,10 @@ export interface SqlDialectFeatures extends DialectFeatures {
    * (MySQL, MariaDB, SQL Server).
    */
   readonly nullsOrdering: 'clause' | 'expression';
+  /** Whether a read takes `COUNT(*) OVER ()` beside a relation's rows, or its total is counted apart. */
+  readonly windowBesideRelations: boolean;
+  /** Whether `SELECT DISTINCT` orders by where a selected column's nulls go, or refuses it as an expression not selected. */
+  readonly distinctPlacesNulls: boolean;
   /**
    * Whether a fulltext index's heavier column needs a fulltext index of its own to be scored by, as
    * MySQL's `MATCH` does, which reads only an index over exactly its columns.

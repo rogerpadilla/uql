@@ -1,6 +1,6 @@
 import { getMeta } from '../entity/metadata/definition.js';
 import { findMember, findRelation } from '../entity/metadata/lookup.js';
-import { holdsForeignKey } from '../query/relationQuery.js';
+import { holdsForeignKey, parentJoins, unlinkingColumns } from '../query/relationQuery.js';
 import { textSearchFields } from '../query/search.js';
 import { keySet } from '../query/where.js';
 import { isCascadable } from '../query/writtenRow.js';
@@ -156,9 +156,15 @@ function walk<E extends object>(
         );
       }
       const nested = writing ? SAVES : needs;
-      // An update of a relation whose rows hold the key replaces them: those it stops listing are deleted.
-      const replaces = !relation.through && !holdsForeignKey(relation) && needs.includes('update');
-      assertOps(target, replaces ? [...nested, 'delete'] : nested, served, at);
+      // An update replacing rows its relation owns deletes those it stops listing.
+      const deletes = !relation.through && isCascadable('delete', relation.cascade) && needs.includes('update');
+      assertOps(target, deletes ? [...nested, 'delete'] : nested, served, at);
+      if (needs.includes('update') && !relation.through && !holdsForeignKey(relation) && !deletes) {
+        // One it unlinks instead has its key written, which its row never names.
+        const parents = parentJoins(relation, meta.ids.length);
+        const unlinked = Object.fromEntries(unlinkingColumns(target, parents).map((column) => [column, null]));
+        walk(target, unlinked, ['update'], served, at);
+      }
       walk(target, value, nested, served, at);
     }
   }

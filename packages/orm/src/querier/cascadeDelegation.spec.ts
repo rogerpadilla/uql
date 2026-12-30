@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Entity, f, Field, ManyToMany, ManyToOne, OneToMany } from '../entity/index.js';
+import { withContext } from '../context/context.js';
+import { defineEntity, Entity, f, Field, ManyToMany, ManyToOne, OneToMany, OneToOne } from '../entity/index.js';
+import { $context } from '../query/contextRefs.js';
 import { SqliteQuerierPool } from '../sqlite/sqliteQuerierPool.js';
-import { versionKey } from '../type/index.js';
+import { syncedPool } from '../test/sqlPools.js';
+import { idKey, versionKey } from '../type/index.js';
 import { sql } from '../util/sql.js';
 
 /**
@@ -226,6 +229,247 @@ describe('replacing links that soft-delete', () => {
 
     const links = await querier.findMany(ShelvedTagged, { $sort: { taggedId: 1 } }, { filters: false });
     expect(links.map((link) => link.taggedId)).toEqual([1, 2, 3]);
+  });
+});
+
+/** Its scores name the match they belong to, so none can be left on no match. */
+@Entity()
+class Match {
+  @Field(f.number().id())
+  id!: number;
+
+  @Field(f.string().nullable())
+  title?: string | null;
+
+  @OneToMany(() => Score, { mappedBy: (score) => score.match, cascade: 'persist' })
+  scores?: Score[];
+}
+
+@Entity()
+class Score {
+  @Field(f.number().id())
+  id!: number;
+
+  @Field(f.references(() => Match))
+  matchId!: number;
+
+  @ManyToOne(() => Match, { references: (score) => score.matchId })
+  match?: Match;
+}
+
+it("should refuse an update of a 'persist' relation whose rows cannot be unlinked, before it writes", async () => {
+  const pool = new SqliteQuerierPool(':memory:');
+  const querier = await pool.getQuerier();
+  await querier.run(sql.text('CREATE TABLE `Match` (`id` INTEGER PRIMARY KEY, `title` TEXT)'));
+  await querier.run(sql.text('CREATE TABLE `Score` (`id` INTEGER PRIMARY KEY, `matchId` INTEGER NOT NULL)'));
+  await querier.insertOne(Match, { id: 1, title: 'a', scores: [{ id: 1, matchId: 1 }] });
+  const execute = vi.spyOn(querier, 'execute');
+
+  await expect(querier.updateOneById(Match, 1, { title: 'b', scores: [{ id: 1, matchId: 1 }] })).rejects.toThrow(
+    "cannot replace 'Match.scores'",
+  );
+
+  expect(execute.mock.calls.filter(([query]) => /^(UPDATE|DELETE|INSERT)/.test(query))).toEqual([]);
+  expect(await querier.updateOneById(Match, 1, { title: 'b' })).toBe(1);
+});
+
+/** A room's plan is keyed by the room, a desk's place names its floor beside it, and a badge never changes hands. */
+@Entity()
+class Room {
+  [idKey]?: 'floor' | 'number';
+
+  @Field(f.number().id())
+  floor!: number;
+
+  @Field(f.number().id())
+  number!: number;
+
+  @OneToOne(() => RoomPlan, { mappedBy: (plan) => plan.room, cascade: 'persist' })
+  plan?: RoomPlan;
+
+  @OneToMany(() => Place, { mappedBy: (place) => place.room, cascade: 'persist' })
+  places?: Place[];
+
+  @OneToMany(() => Plaque, { mappedBy: (plaque) => plaque.room, cascade: 'persist' })
+  plaques?: Plaque[];
+}
+
+@Entity()
+class RoomPlan {
+  [idKey]?: 'floor' | 'number';
+
+  @Field(f.number().id())
+  floor!: number;
+
+  @Field(f.number().id())
+  number!: number;
+
+  @Field(f.string())
+  name!: string;
+
+  @OneToOne(() => Room, {
+    references: (plan, room) => [
+      { local: plan.floor, foreign: room.floor },
+      { local: plan.number, foreign: room.number },
+    ],
+  })
+  room?: Room;
+}
+
+@Entity()
+class Place {
+  @Field(f.number().id())
+  id!: number;
+
+  @Field(f.number())
+  floor!: number;
+
+  @Field(f.number().nullable())
+  number?: number | null;
+
+  @ManyToOne(() => Room, {
+    references: (place, room) => [
+      { local: place.floor, foreign: room.floor },
+      { local: place.number, foreign: room.number },
+    ],
+  })
+  room?: Room;
+}
+
+@Entity()
+class Plaque {
+  @Field(f.number().id())
+  id!: number;
+
+  @Field(f.number().nullable().updatable(false))
+  floor?: number | null;
+
+  @Field(f.number().nullable().updatable(false))
+  number?: number | null;
+
+  @ManyToOne(() => Room, {
+    references: (plaque, room) => [
+      { local: plaque.floor, foreign: room.floor },
+      { local: plaque.number, foreign: room.number },
+    ],
+  })
+  room?: Room;
+}
+
+describe("a 'persist' relation's unlisted rows", () => {
+  const room = { floor: 1, number: 2 };
+
+  async function furnished() {
+    const querier = await new SqliteQuerierPool(':memory:').getQuerier();
+    for (const table of [
+      '`Room` (`floor` INTEGER, `number` INTEGER, PRIMARY KEY (`floor`, `number`))',
+      '`RoomPlan` (`floor` INTEGER, `number` INTEGER, `name` TEXT, PRIMARY KEY (`floor`, `number`))',
+      '`Place` (`id` INTEGER PRIMARY KEY, `floor` INTEGER NOT NULL, `number` INTEGER)',
+      '`Plaque` (`id` INTEGER PRIMARY KEY, `floor` INTEGER, `number` INTEGER)',
+    ]) {
+      await querier.run(sql.text(`CREATE TABLE ${table}`));
+    }
+    await querier.insertOne(Room, room);
+    return querier;
+  }
+
+  it("should save a child keyed by its parent's key, which leaves none out", async () => {
+    const querier = await furnished();
+    await querier.insertOne(RoomPlan, { ...room, name: 'old' });
+
+    await querier.updateOneById(Room, room, { plan: { ...room, name: 'new' } });
+
+    expect(await querier.findMany(RoomPlan, {})).toEqual([{ ...room, name: 'new' }]);
+    await expect(querier.updateOneById(Room, room, { plan: null })).rejects.toThrow("cannot replace 'Room.plan'");
+  });
+
+  it('should be unlinked by the columns of their key that take null', async () => {
+    const querier = await furnished();
+    await querier.insertMany(Place, [
+      { id: 1, ...room },
+      { id: 2, ...room },
+    ]);
+
+    await querier.updateOneById(Room, room, { places: [{ id: 2, ...room }] });
+
+    expect(await querier.findMany(Place, { $sort: { id: 1 } })).toEqual([
+      { id: 1, floor: 1, number: null },
+      { id: 2, ...room },
+    ]);
+  });
+
+  it('should be refused where no update may change their key', async () => {
+    const querier = await furnished();
+
+    await expect(querier.updateOneById(Room, room, { plaques: [] })).rejects.toThrow("cannot replace 'Room.plaques'");
+  });
+});
+
+/** A note only its owner may write, and a tune naming its tenant in the keys to its disc and its artist both. */
+const Keeper = defineEntity({ name: 'Keeper', fields: { id: f.number().id(), name: f.string().nullable() } }).relations(
+  (rel) => ({ notes: () => rel.oneToMany(KeptNote, { mappedBy: (note) => note.owner, cascade: 'persist' }) }),
+);
+const KeptNote = defineEntity({
+  name: 'KeptNote',
+  fields: { id: f.number().id(), text: f.string().nullable(), ownerId: f.number().nullable() },
+})
+  .relations((rel) => ({ owner: () => rel.manyToOne(Keeper, { references: (note) => note.ownerId }) }))
+  .policies([{ allow: { ownerId: $context.authorNo } }]);
+
+const Disc = defineEntity({
+  name: 'Disc',
+  fields: { tenantId: f.number().id(), id: f.number().id() },
+}).relations((rel) => ({
+  tunes: () => rel.oneToMany(Tune, { mappedBy: (tune) => tune.disc, cascade: 'persist' }),
+}));
+const Artist = defineEntity({ name: 'Artist', fields: { tenantId: f.number().id(), id: f.number().id() } });
+const Tune = defineEntity({
+  name: 'Tune',
+  fields: {
+    id: f.number().id(),
+    tenantId: f.number().nullable(),
+    discId: f.number().nullable(),
+    artistId: f.number().nullable(),
+  },
+}).relations((rel) => ({
+  disc: () =>
+    rel.manyToOne(Disc, {
+      references: (tune, disc) => [
+        { local: tune.tenantId, foreign: disc.tenantId },
+        { local: tune.discId, foreign: disc.id },
+      ],
+    }),
+  artist: () =>
+    rel.manyToOne(Artist, {
+      references: (tune, artist) => [
+        { local: tune.tenantId, foreign: artist.tenantId },
+        { local: tune.artistId, foreign: artist.id },
+      ],
+    }),
+}));
+
+describe('unlinking', () => {
+  const pool = syncedPool(() => new SqliteQuerierPool(':memory:'), [Keeper, KeptNote, Artist, Disc, Tune]);
+
+  it('should write nothing to a row where the update leaves none out, so a policy on its key stands in no way', async () => {
+    await withContext({ authorNo: 1 }, async () => {
+      await pool().insertOne(Keeper, { id: 1, notes: [{ id: 1, text: 'a' }] });
+
+      await pool().updateOneById(Keeper, 1, { name: 'b', notes: [{ id: 1, text: 'c' }] });
+
+      expect(await pool().findMany(KeptNote, {})).toEqual([{ id: 1, text: 'c', ownerId: 1 }]);
+      await expect(pool().updateOneById(Keeper, 1, { notes: [] })).rejects.toThrow("sets 'ownerId'");
+    });
+  });
+
+  it('should leave a column of the key that another relation reads too', async () => {
+    await pool().insertOne(Artist, { tenantId: 1, id: 3 });
+    await pool().insertOne(Disc, { tenantId: 1, id: 2 });
+    await pool().insertOne(Tune, { id: 1, tenantId: 1, discId: 2, artistId: 3 });
+
+    await pool().updateOneById(Disc, { tenantId: 1, id: 2 }, { tunes: [] });
+
+    expect(await pool().findMany(Tune, {})).toEqual([{ id: 1, tenantId: 1, discId: null, artistId: 3 }]);
   });
 });
 

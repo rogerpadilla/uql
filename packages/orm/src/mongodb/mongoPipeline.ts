@@ -1,7 +1,6 @@
 import type { Document, Filter, Sort } from 'mongodb';
-import { REL_FIELD_PREFIX } from '../dialect/aliases.js';
+import { REL_FIELD_PREFIX, TEMP_FIELD, tempField } from '../dialect/aliases.js';
 import type { QueryJoin } from '../query/queryJoins.js';
-import type { SortDirection } from '../query/where.js';
 
 export type MongoAggregationPipelineEntry<E extends Document> = {
   $lookup?: MongoAggregationLookup;
@@ -41,41 +40,39 @@ type MongoAggregationUnwind = {
 /** Where a read's rows come from: a collection, and the stages computing them out of it, a plain view's query. */
 export type MongoRows = { readonly collection: string; readonly stages: MongoAggregationPipelineEntry<Document>[] };
 
-/**
- * An ordering as the pipeline runs it: the `$sort`, the fields it needs on the document first - a
- * placement's null flags - and the ones to take back off after it. One object, so a caller cannot
- * order by a field it forgot to add, or leave one behind in the rows it answers with.
- */
+/** An ordering as the pipeline runs it: the `$sort`, and the stages adding the values it reads that no field holds. */
 export type MongoSortPlan = {
-  readonly sort: Sort;
+  readonly sort: Record<string, 1 | -1>;
   readonly stages: MongoAggregationPipelineEntry<Document>[];
-  readonly fields: string[];
 };
 
-/** Lookup stages, and the temp fields they fill, which the pipeline takes back out once read. */
-export type Lookup = { stages: MongoAggregationPipelineEntry<Document>[]; temps: string[] };
+/** Stages, and the {@link tempField}s they fill, so what reads one again finds it there. */
+export type Lookup = { readonly stages: MongoAggregationPipelineEntry<Document>[]; readonly temps: string[] };
 
-export const mergeLookups = (lookups: Lookup[]): Lookup => ({
-  stages: lookups.flatMap((lookup) => lookup.stages),
-  temps: lookups.flatMap((lookup) => lookup.temps),
-});
+export const newLookup = (temps: readonly string[] = []): Lookup => ({ stages: [], temps: [...temps] });
 
-export const unsetOf = (temps: string[]): MongoAggregationPipelineEntry<Document>[] =>
-  temps.length ? [{ $unset: temps }] : [];
+export const unsetOf = (fields: string[]): MongoAggregationPipelineEntry<Document>[] =>
+  fields.length ? [{ $unset: fields }] : [];
+
+/** Whether `stages` leave a value of their own on the document. */
+export const fillsTemps = (stages: readonly MongoAggregationPipelineEntry<Document>[]): boolean =>
+  stages.some(({ $lookup, $addFields }) =>
+    [$lookup?.as, ...Object.keys($addFields ?? {})].some((field) => field?.startsWith(TEMP_FIELD)),
+  );
 
 /** The field a lookup puts a relation's rows on, prefixed so a stored field of the same name (a Mongoose `ref`) survives. */
 export function relationField(relKey: string): string {
   return `${REL_FIELD_PREFIX}${relKey}`;
 }
 
-/** Where a join's rows are on the queried document: its relation's field, under its parent's. */
+/** The field a join's row is put on in its parent's: its relation's, or one of the pipeline's own where none populates it. */
+export function joinField({ key, projected }: QueryJoin): string {
+  return projected ? relationField(key) : tempField('join', key);
+}
+
+/** Where a join's row is on the queried document. */
 export function joinedPath(join: QueryJoin): string {
-  return join.parent ? `${joinedPath(join.parent)}.${relationField(join.key)}` : relationField(join.key);
+  return join.parent ? `${joinedPath(join.parent)}.${joinField(join)}` : joinField(join);
 }
 
 export const ID_KEY = '_id';
-
-/** A sort direction in MongoDB's form: `-1` for descending, else `1`. MongoDB accepts no other values. */
-export function mongoDirection(direction: SortDirection | undefined): 1 | -1 {
-  return direction?.desc ? -1 : 1;
-}

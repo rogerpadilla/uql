@@ -3,8 +3,8 @@ import {
   AGGREGATE_VALUE_ALIAS,
   LOOKUP_KEY_VAR,
   REL_NESTED_KEY,
-  relTempField,
-  nullsSortField,
+  TEMP_FIELD,
+  tempField,
   sortAggregateField,
   TEXT_SCORE_ALIAS,
 } from '../dialect/aliases.js';
@@ -12,10 +12,11 @@ import { assertSoleId, getMeta, relationOf } from '../entity/index.js';
 import { findField } from '../entity/metadata/lookup.js';
 import { assertNonNegativeInteger, isJsonObject, parseRelationSize } from '../query/clauses.js';
 import { GROUP_OPS } from '../query/operators.js';
-import { resolveQueryJoins } from '../query/queryJoins.js';
+import { type QueryJoin, resolveQueryJoins } from '../query/queryJoins.js';
 import { holdsForeignKey, parentJoins, targetJoins } from '../query/relationQuery.js';
 import { rankedTextSearch, textSortOf, vectorDistanceOf } from '../query/search.js';
-import { sortAggregateName, sortSteps } from '../query/sortStep.js';
+import { assertDistinctStep, sortAggregateName, sortSteps } from '../query/sortStep.js';
+import type { SortDirection } from '../query/where.js';
 import { whereTerm } from '../query/whereTerm.js';
 import type {
   RelationAggregateOp,
@@ -42,10 +43,9 @@ import {
   type MongoAggregationPipelineEntry,
   type MongoSortPlan,
   type Lookup,
-  unsetOf,
+  newLookup,
   joinedPath,
   ID_KEY,
-  mongoDirection,
 } from './mongoPipeline.js';
 import { textLanguage } from './textLanguage.js';
 import { vectorDistanceExpr } from './vectorDistance.js';
@@ -88,6 +88,36 @@ function splitExpressed(val: unknown): { readonly expressed?: unknown; readonly 
     expressed: Object.fromEntries(expressed),
     rest: rest.length ? Object.fromEntries(rest) : undefined,
   };
+}
+
+/** One value an ordering reads: `none` is what it counts as on a row whose joined one is missing, `null` unless given. */
+type SortTerm = { readonly path: string; readonly direction?: SortDirection; readonly none?: unknown };
+
+/**
+ * An ordering by `terms`. MongoDB sorts null and missing lowest and takes no placement, so one is emulated: `stages`
+ * flags each path's nulls, and the flag is ordered by ahead of the value itself.
+ */
+export function sortBy(terms: readonly SortTerm[]): MongoSortPlan {
+  const sort: Record<string, 1 | -1> = {};
+  const values: Record<string, unknown> = {};
+  for (const { path, direction, none } of terms) {
+    const order = direction?.desc ? -1 : 1;
+    if (none != null) {
+      // A value a missing row counts as is no null to place.
+      const counted = tempField('sort', path);
+      values[counted] = { $ifNull: [`$${path}`, none] };
+      sort[counted] = order;
+      continue;
+    }
+    if (direction?.nulls) {
+      const flag = tempField('nulls', path);
+      values[flag] = { $cond: [isNullExpr(`$${path}`), 1, 0] };
+      // The flag holds 1 for a null, so ordering by it descending brings the null block to the front.
+      sort[flag] = direction.nulls === 'first' ? -1 : 1;
+    }
+    sort[path] = order;
+  }
+  return { sort, stages: hasKeys(values) ? [{ $addFields: values }] : [] };
 }
 
 /** Adds `expr` to `filter`'s `$expr`, `AND`ed with any already there. */
@@ -144,25 +174,34 @@ export abstract class MongoFilterDialect extends MongoConditionDialect {
     return this.renderFilter(entity, this.scopedWhere(meta, where, opts));
   }
 
-  /**
-   * The stages every pipeline starts with: the `$lookup` each relation condition needs, into a temporary
-   * field so `$or` keeps its meaning, the `$match` reading them, and the temporaries taken back out. Each
-   * relation aggregate the `$where` or `fields` reads is left on the document, once, under its column.
-   * `lookup` keeps the temporaries used, so a later lookup neither repeats nor reuses one.
-   */
+  /** The stages finding the rows `where` matches, which every pipeline starts with: {@link matched}'s. */
   public matchStages<E extends Document>(
+    entity: AbstractType<E>,
+    where?: QueryWhere<E>,
+    opts?: StatementOptions,
+  ): MongoAggregationPipelineEntry<Document>[] {
+    return this.matched(entity, where, opts).stages;
+  }
+
+  /**
+   * The stages finding the rows `where` matches: the `$lookup` each relation condition needs, into a {@link tempField}
+   * so `$or` keeps its meaning, each relation aggregate it reads, and the `$match` reading them; ahead of them all a
+   * `$text`, which MongoDB takes in the first stage alone. Its fields filled are kept, so a later stage neither repeats
+   * nor reuses one.
+   */
+  protected matched<E extends Document>(
     entity: AbstractType<E>,
     where: QueryWhere<E> = {},
     opts: StatementOptions = {},
-    fields: readonly string[] = [],
-    lookup: Lookup = { stages: [], temps: [] },
-  ): MongoAggregationPipelineEntry<Document>[] {
-    const meta = getMeta(entity);
-    for (const key of fields) {
-      this.appendAggregateField(meta, key, lookup);
+  ): Lookup {
+    const { stages, temps } = newLookup();
+    const filter = this.renderFilter(entity, this.scopedWhere(getMeta(entity), where, opts), { stages, temps });
+    const matching = (part: object) => (hasKeys(part) ? [{ $match: part }] : []);
+    if (!stages.length || !filter.$text) {
+      return { stages: [...stages, ...matching(filter)], temps };
     }
-    const filter = this.renderFilter(entity, this.scopedWhere(meta, where, opts), lookup);
-    return [...lookup.stages, ...(hasKeys(filter) ? [{ $match: filter }] : []), ...unsetOf(lookup.temps)];
+    const { $text, ...rest } = filter;
+    return { stages: [{ $match: { $text } }, ...stages, ...matching(rest)], temps };
   }
 
   /**
@@ -265,8 +304,10 @@ export abstract class MongoFilterDialect extends MongoConditionDialect {
     lookup: Lookup,
   ): Record<string, unknown> {
     const sizeVal = parseRelationSize(val);
-    const temp = relTempField('cond', lookup.temps.length);
-    const tail = sizeVal === undefined ? [{ $limit: 1 }] : [{ $count: AGGREGATE_VALUE_ALIAS }];
+    const temp = tempField('cond', lookup.temps.length);
+    // An existence is told by one row's key: the document would only travel on through the sort.
+    const tail =
+      sizeVal === undefined ? [{ $limit: 1 }, { $project: { _id: 1 } }] : [{ $count: AGGREGATE_VALUE_ALIAS }];
     const where = (sizeVal === undefined ? val : {}) as QueryWhere<object>;
     lookup.temps.push(temp);
     lookup.stages.push(this.relationLookup(meta, relationOf(meta, relKey), where, temp, tail));
@@ -333,27 +374,30 @@ export abstract class MongoFilterDialect extends MongoConditionDialect {
   }
 
   /**
-   * The relation aggregate `key` computes, put on the document under its column by the stages
-   * {@link aggregateStages} builds from the same spec SQL renders as a subquery. Once however many
-   * clauses read it; a key computing none adds nothing.
+   * The relation aggregate `key` computes, put where {@link pathOf} reads it by the stages {@link aggregateStages}
+   * builds from the same spec SQL renders as a subquery. Once however many clauses read it; a key computing none
+   * adds nothing.
    */
   protected appendAggregateField<E>(meta: EntityMeta<E>, key: string, lookup: Lookup): void {
     const spec = subqueryAggregateOf(findField(meta, key));
-    const temp = relTempField('field', key);
+    const temp = tempField('field', key);
     if (!spec || lookup.temps.includes(temp)) {
       return;
     }
-    const { stages, temps } = this.aggregateStages(meta, spec, temp, this.columnOf(meta, key));
-    lookup.stages.push(...stages);
-    lookup.temps.push(...temps);
+    lookup.stages.push(...this.aggregateStages(meta, spec, temp));
+    lookup.temps.push(temp);
   }
 
   /**
-   * One relation aggregate on the document under `field`: the correlated lookup that reads the related
-   * rows - narrowed, ordered and capped as the spec says - ending in the tally or total it wants, and
-   * the `$addFields` reading that back, `0` or `null` where the lookup matched nothing.
+   * One relation aggregate on the document as `temp`: the correlated lookup that reads the related rows - narrowed,
+   * ordered and capped as the spec says - ending in the tally or total it wants, and the `$addFields` reading that
+   * back in its place, `0` or `null` where the lookup matched nothing.
    */
-  protected aggregateStages<E>(meta: EntityMeta<E>, spec: RelationAggregateSpec, temp: string, field: string): Lookup {
+  protected aggregateStages<E>(
+    meta: EntityMeta<E>,
+    spec: RelationAggregateSpec,
+    temp: string,
+  ): MongoAggregationPipelineEntry<Document>[] {
     const relOpts = relationOf(meta, spec.relation as RelationKey<E>);
     const relMeta = getMeta(relOpts.entity());
     const page = spec.op === '$exists' ? EXISTENCE_PAGE : (spec.page ?? {});
@@ -381,13 +425,10 @@ export abstract class MongoFilterDialect extends MongoConditionDialect {
           }
         : { $count: AGGREGATE_VALUE_ALIAS },
     ];
-    return {
-      stages: [
-        this.relationLookup(meta, relOpts, spec.where ?? {}, temp, tail),
-        { $addFields: { [field]: this.tally(temp, spec.op) } },
-      ],
-      temps: [temp],
-    };
+    return [
+      this.relationLookup(meta, relOpts, spec.where ?? {}, temp, tail),
+      { $addFields: { [temp]: this.tally(temp, spec.op) } },
+    ];
   }
 
   /**
@@ -446,19 +487,17 @@ export abstract class MongoFilterDialect extends MongoConditionDialect {
   }
 
   /**
-   * The ordering, and the paths whose nulls it places. MongoDB sorts null and missing lowest and takes
-   * no placement, so one is emulated: `stages` flags each path, and the flag is ordered by ahead of
-   * the value itself. `ranked` is a field holding a vector distance, ordered by first.
+   * A find's ordering, each term read off the field its lookups and scores put on the document. `ranked` is a field
+   * holding a vector distance, ordered by first.
    */
   protected sortPlan<E extends Document>(
     entity: AbstractType<E>,
-    { $sort: sort, $populate: populate, $where: where }: Query<E>,
+    { $select: select, $sort: sort, $populate: populate, $where: where, $distinct: distinct }: Query<E>,
     ranked?: string,
   ): MongoSortPlan {
     const meta = getMeta(entity);
     const nearest: Record<string, 1> = ranked ? { [ranked]: 1 } : {};
-    const columns: Record<string, 1 | -1> = {};
-    const placed: string[] = [];
+    const terms: SortTerm[] = [];
     // Refused as the SQL dialects refuse it, before MongoDB answers a missing score with its own error.
     if (sort?.$text) {
       rankedTextSearch(where);
@@ -476,9 +515,12 @@ export abstract class MongoFilterDialect extends MongoConditionDialect {
         `cannot $sort by relation '${path}' on MongoDB unless it is populated: only $populate adds its fields to the document`,
     });
     for (const step of steps) {
+      if (distinct && step.kind !== 'text') {
+        assertDistinctStep(step);
+      }
       switch (step.kind) {
         case 'text':
-          columns[step.project ?? TEXT_SCORE_ALIAS] = mongoDirection(step.direction);
+          terms.push({ path: step.project ?? TEXT_SCORE_ALIAS, direction: step.direction });
           break;
         // The queried entity's first vector search is lifted out into `$vectorSearch` before this walk, so one found
         // here is a second one.
@@ -495,7 +537,7 @@ export abstract class MongoFilterDialect extends MongoConditionDialect {
           if (step.spec.search) {
             nearest[sortAggregateField(step.spec)] = 1;
           } else {
-            columns[sortAggregateField(step.spec)] = mongoDirection(step.direction);
+            terms.push({ path: sortAggregateField(step.spec), direction: step.direction });
           }
           break;
         case 'column': {
@@ -503,30 +545,36 @@ export abstract class MongoFilterDialect extends MongoConditionDialect {
           if (!step.member) {
             // Ordered by already where it is the distance ranking first.
             if (!(key in nearest)) {
-              columns[key] = mongoDirection(step.direction);
+              terms.push({ path: key, direction: step.direction });
             }
             break;
           }
-          const field = join ? `${joinedPath(join)}.${this.pathOf(join.meta, key)}` : this.pathOf(meta, key);
-          const { nulls } = step.direction;
-          if (nulls) {
-            placed.push(field);
-            // The flag holds 1 for a null, so ordering by it descending brings the null block to the front.
-            columns[nullsSortField(field)] = nulls === 'first' ? -1 : 1;
+          const { direction } = step;
+          if (join) {
+            const aggregate = subqueryAggregateOf(findField(join.meta, key));
+            const none = aggregate && AGGREGATE_OPS[aggregate.op].overNoRows;
+            terms.push({ path: `${joinedPath(join)}.${this.joinedSortPath(join, key)}`, direction, none });
+          } else {
+            // Distinct rows are grouped by what they select, a relation aggregate under its own column.
+            const grouped = distinct && select && subqueryAggregateOf(findField(meta, key));
+            terms.push({ path: grouped ? this.columnOf(meta, key) : this.pathOf(meta, key), direction });
           }
-          columns[field] = mongoDirection(step.direction);
         }
       }
     }
-    const flags = Object.fromEntries(
-      placed.map((path) => [nullsSortField(path), { $cond: [isNullExpr(`$${path}`), 1, 0] }]),
-    );
-    return {
-      // A vector distance is the primary ordering wherever it appears, as on the SQL dialects.
-      sort: { ...nearest, ...columns },
-      stages: placed.length ? [{ $addFields: flags }] : [],
-      fields: placed.map(nullsSortField),
-    };
+    const plan = sortBy(terms);
+    // A vector distance is the primary ordering wherever it appears, as on the SQL dialects.
+    return { ...plan, sort: { ...nearest, ...plan.sort } };
+  }
+
+  /**
+   * Where an ordering reads `key` off a joined row. One narrowed by its own `$select` carries the columns the ordering
+   * reads beside it, whether or not it selects them too: see `MongoReadDialect.carriedStages`.
+   */
+  private joinedSortPath({ meta, query }: QueryJoin, key: string): string {
+    const path = this.pathOf(meta, key);
+    const [column, ...rest] = path.split('.');
+    return query.$select && column !== TEMP_FIELD ? [tempField('key', column), ...rest].join('.') : path;
   }
 
   /** An ordering as stages: the flags its placements order by travel with the `$sort`, wherever a pipeline puts it. */

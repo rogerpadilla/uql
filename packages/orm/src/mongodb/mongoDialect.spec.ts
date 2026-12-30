@@ -5,7 +5,8 @@ import {
   AGGREGATE_VALUE_ALIAS,
   REL_FIELD_PREFIX,
   REL_NESTED_KEY,
-  relTempField,
+  TEMP_FIELD,
+  tempField,
   TEXT_SCORE_ALIAS,
 } from '../dialect/aliases.js';
 import {
@@ -67,7 +68,7 @@ class MongoCartLine {
   @Field(f.references(() => MongoCart)) cartId!: number;
 }
 
-const cond = (n: number) => relTempField('cond', n);
+const cond = (n: number) => tempField('cond', n);
 
 /** A relation condition's test: its lookup found a row. */
 const exists = (temp: string) => ({ $gt: [{ $size: `$${temp}` }, 0] });
@@ -150,6 +151,29 @@ class PlacedDoc {
   lines?: PlacedLine[];
   @Computed((doc) => doc.lines.sum((line) => line.price, { $sort: { price: 'ascNullsLast' }, $limit: 1 }))
   readonly cheapest?: number;
+}
+
+/** The same, searched by text. */
+@Entity({ indexes: (doc, index) => [index([doc.title], { type: 'fulltext' })] })
+class SearchedDoc {
+  @Field(f.number().autoIncrement())
+  id?: number;
+  @Field(f.string().nullable())
+  title?: string | null;
+  @OneToMany(() => SearchedLine, { mappedBy: (line) => line.docId })
+  lines?: SearchedLine[];
+  @Computed((doc) => doc.lines.min((line) => line.price))
+  readonly cheapest?: number | null;
+}
+
+@Entity()
+class SearchedLine {
+  @Field(f.number().autoIncrement())
+  id?: number;
+  @Field(f.references(() => SearchedDoc).nullable())
+  docId?: number | null;
+  @Field(f.number().nullable())
+  price?: number | null;
 }
 
 @Entity()
@@ -465,15 +489,15 @@ class MongoDialectSpec implements Spec {
 
   /**
    * A relation aggregate is data, not SQL, so MongoDB builds it: the lookup that reads the related rows
-   * and the `$addFields` putting its value on the document, under the field's own name.
+   * and the `$addFields` putting its value in the lookup's place, for whatever clause reads it.
    */
   shouldReadARelationAggregateAsALookup() {
     const [lookup, added] = this.dialect.aggregationPipeline(Item, { $select: { tagsCount: true } });
-    expect(lookup).toMatchObject({ $lookup: { from: 'ItemTag', as: relTempField('field', 'tagsCount') } });
+    expect(lookup).toMatchObject({ $lookup: { from: 'ItemTag', as: tempField('field', 'tagsCount') } });
     expect(added).toEqual({
       $addFields: {
-        tagsCount: {
-          $ifNull: [{ $arrayElemAt: [`$${relTempField('field', 'tagsCount')}.${AGGREGATE_VALUE_ALIAS}`, 0] }, 0],
+        [tempField('field', 'tagsCount')]: {
+          $ifNull: [{ $arrayElemAt: [`$${tempField('field', 'tagsCount')}.${AGGREGATE_VALUE_ALIAS}`, 0] }, 0],
         },
       },
     });
@@ -488,13 +512,13 @@ class MongoDialectSpec implements Spec {
 
   /** An existence reads one related row at most, and answers whether the lookup found it. */
   shouldReadARelationExistenceAsALookup() {
-    const temp = relTempField('field', 'tagged');
+    const temp = tempField('field', 'tagged');
     const [lookup, added] = this.dialect.aggregationPipeline(Item, { $select: { tagged: true } });
     expect(lookup).toMatchObject({ $lookup: { from: 'ItemTag', as: temp } });
     expect(JSON.stringify(lookup)).toContain(`{"$limit":1},{"$count":"${AGGREGATE_VALUE_ALIAS}"}`);
     expect(added).toEqual({
       $addFields: {
-        tagged: { $gt: [{ $size: `$${temp}` }, 0] },
+        [temp]: { $gt: [{ $size: `$${temp}` }, 0] },
       },
     });
   }
@@ -517,8 +541,8 @@ class MongoDialectSpec implements Spec {
     });
     expect(added).toEqual({
       $addFields: {
-        topPrice: {
-          $ifNull: [{ $arrayElemAt: [`$${relTempField('field', 'topPrice')}.${AGGREGATE_VALUE_ALIAS}`, 0] }, null],
+        [tempField('field', 'topPrice')]: {
+          $ifNull: [{ $arrayElemAt: [`$${tempField('field', 'topPrice')}.${AGGREGATE_VALUE_ALIAS}`, 0] }, null],
         },
       },
     });
@@ -540,8 +564,8 @@ class MongoDialectSpec implements Spec {
     });
     expect(added).toEqual({
       $addFields: {
-        laterTotal: {
-          $ifNull: [{ $arrayElemAt: [`$${relTempField('field', 'laterTotal')}.${AGGREGATE_VALUE_ALIAS}`, 0] }, 0],
+        [tempField('field', 'laterTotal')]: {
+          $ifNull: [{ $arrayElemAt: [`$${tempField('field', 'laterTotal')}.${AGGREGATE_VALUE_ALIAS}`, 0] }, 0],
         },
       },
     });
@@ -661,12 +685,11 @@ class MongoDialectSpec implements Spec {
           from: 'MeasureUnit',
           localField: '_id',
           foreignField: 'categoryId',
-          pipeline: [{ $match: { name: 'kg', deletedAt: null } }, { $limit: 1 }],
+          pipeline: [{ $match: { name: 'kg', deletedAt: null } }, { $limit: 1 }, { $project: { _id: 1 } }],
           as: cond(0),
         },
       },
       { $match: { $expr: exists(cond(0)), deletedAt: null } },
-      { $unset: [cond(0)] },
     ]);
   }
 
@@ -690,12 +713,12 @@ class MongoDialectSpec implements Spec {
             },
             { $match: { '_uql_target.0': { $exists: true } } },
             { $limit: 1 },
+            { $project: { _id: 1 } },
           ],
           as: cond(0),
         },
       },
       { $match: { $expr: exists(cond(0)) } },
-      { $unset: [cond(0)] },
     ]);
   }
 
@@ -828,27 +851,27 @@ class MongoDialectSpec implements Spec {
     );
   }
 
-  /** A relation aggregate sits on the document under its column, like any field, which every clause reads. */
-  shouldPutARelationAggregateUnderItsColumn() {
+  /** A relation aggregate is one of the pipeline's own values, which every clause reads, and answers under its column. */
+  shouldReadARelationAggregateOffTheDocumentsOwnField() {
     const dialect = new MongoDialect({ namingStrategy: new SnakeCaseNamingStrategy() });
+    const temp = tempField('field', 'unitCount');
     const stages = dialect.buildAggregateStages(MeasureUnitCategory, {
       $where: { unitCount: { $gte: 1 } },
       $group: { unitCount: true },
       $select: { n: { $count: '*' } },
     });
-    expect(Object.keys(stages[1]?.['$addFields'] ?? {})).toEqual(['unit_count']);
-    expect(stages[2]).toEqual({ $match: { deleted_at: null, unit_count: { $gte: 1 } } });
-    expect(stages[4]).toEqual({ $group: { _id: { unitCount: '$unit_count' }, n: { $sum: 1 } } });
+    expect(Object.keys(stages[1]?.['$addFields'] ?? {})).toEqual([temp]);
+    expect(stages[2]).toEqual({ $match: { deleted_at: null, [temp]: { $gte: 1 } } });
+    expect(stages[3]).toEqual({ $group: { _id: { unitCount: `$${temp}` }, n: { $sum: 1 } } });
     expect(dialect.select(MeasureUnitCategory, { unitCount: true })).toEqual({ unit_count: 1, _id: 0 });
   }
 
   /** A relation aggregate read by several clauses is put on the document once. */
   shouldLookUpARelationAggregateOnce() {
-    const stages = this.dialect.matchStages(Item, { $or: [{ tagsCount: 1 }, { tagsCount: { $gt: 3 } }] }, {}, [
-      'tagsCount',
-    ]);
+    const stages = this.dialect.matchStages(Item, { $or: [{ tagsCount: 1 }, { tagsCount: { $gt: 3 } }] });
     expect(stages.filter((stage) => '$lookup' in stage)).toHaveLength(1);
-    expect(stages).toContainEqual({ $match: { $or: [{ tagsCount: 1 }, { tagsCount: { $gt: 3 } }] } });
+    const temp = tempField('field', 'tagsCount');
+    expect(stages).toContainEqual({ $match: { $or: [{ [temp]: 1 }, { [temp]: { $gt: 3 } }] } });
   }
 
   /** An aggregate's own `$where` reads a relation through a `$lookup` before the `$group`, tested by its row count. */
@@ -911,11 +934,11 @@ class MongoDialectSpec implements Spec {
    * it asked for, in the order it asked for.
    */
   shouldSortByAnUnpopulatedRelation() {
-    expect(this.sortOf(Item, { $sort: { tax: { name: 1 } } })).toEqual({ '_uql_joined_tax.name': 1 });
+    expect(this.sortOf(Item, { $sort: { tax: { name: 1 } } })).toEqual({ [`${tempField('join', 'tax')}.name`]: 1 });
 
     const pipeline = this.dialect.aggregationPipeline(Item, { $sort: { tax: { name: 1 } } });
     expect(pipeline.map((stage) => Object.keys(stage)[0])).toEqual(['$lookup', '$unwind', '$sort', '$unset']);
-    expect(pipeline.at(-1)).toEqual({ $unset: ['_uql_joined_tax'] });
+    expect(pipeline.at(-1)).toEqual({ $unset: [TEMP_FIELD] });
   }
 
   /**
@@ -986,7 +1009,7 @@ class MongoDialectSpec implements Spec {
     );
     // Every level of the path gets its own lookup, so a nested ordering resolves without populating.
     expect(this.sortOf(Item, { $sort: { tax: { category: { name: 1 } } } })).toEqual({
-      '_uql_joined_tax._uql_joined_category.name': 1,
+      [`${tempField('join', 'tax')}.${tempField('join', 'category')}.name`]: 1,
     });
     // Populating the whole path orders by the same nested alias the SQL dialects join to.
     expect(
@@ -1421,11 +1444,11 @@ class MongoDialectSpec implements Spec {
       },
     });
     expect(stages).toEqual([
-      { $lookup: { from: 'Tax', localField: 'taxId', foreignField: '_id', as: '_uql_joined_tax' } },
-      { $unwind: { path: '$_uql_joined_tax', preserveNullAndEmptyArrays: false } },
+      { $lookup: { from: 'Tax', localField: 'taxId', foreignField: '_id', as: '_uql_temp.join_tax' } },
+      { $unwind: { path: '$_uql_temp.join_tax', preserveNullAndEmptyArrays: false } },
       {
         $group: {
-          _id: { taxName: '$_uql_joined_tax.name' },
+          _id: { taxName: '$_uql_temp.join_tax.name' },
           sold: { $sum: { $cond: [sold, '$salePrice', null] } },
           _uql_count_sold: { $sum: { $cond: [sold, { $cond: [isNull('$salePrice'), 0, 1] }, 0] } },
           n: { $sum: { $cond: [{ $or: [{ $eq: ['$code', { $literal: 'b' }] }, isNull('$code')] }, 1, 0] } },
@@ -1449,7 +1472,7 @@ class MongoDialectSpec implements Spec {
       $select: { n: { $count: '*' } },
     });
     expect(stages[2]).toEqual({
-      $group: { _id: { category: '$_uql_joined_tax._uql_joined_category.name' }, n: { $sum: 1 } },
+      $group: { _id: { category: '$_uql_temp.join_tax._uql_temp.join_category.name' }, n: { $sum: 1 } },
     });
   }
 
@@ -1467,10 +1490,10 @@ class MongoDialectSpec implements Spec {
           localField: 'taxId',
           foreignField: '_id',
           pipeline: [{ $match: { name: 'vat' } }],
-          as: '_uql_joined_tax',
+          as: '_uql_temp.join_tax',
         },
       },
-      { $unwind: { path: '$_uql_joined_tax', preserveNullAndEmptyArrays: false } },
+      { $unwind: { path: '$_uql_temp.join_tax', preserveNullAndEmptyArrays: false } },
     ]);
   }
 
@@ -1617,7 +1640,7 @@ class MongoDialectSpec implements Spec {
     expect(stages[0]).toEqual({ $match: { deletedAt: null } });
     expect(stages[1]).toHaveProperty('$lookup');
     expect(stages.slice(-2)).toEqual([
-      { $group: { _id: { unitCount: '$unitCount' }, n: { $sum: 1 } } },
+      { $group: { _id: { unitCount: `$${tempField('field', 'unitCount')}` }, n: { $sum: 1 } } },
       { $project: { _id: 0, unitCount: '$_id.unitCount', n: 1 } },
     ]);
   }
@@ -1859,11 +1882,10 @@ class MongoDialectSpec implements Spec {
     expect(this.dialect.constrainsRelations(Item, { $and: undefined })).toBe(false);
   }
 
-  /** An ordering by a relation's tally takes back out both the lookup's rows and the tally it lifted. */
+  /** An ordering by a relation's tally leaves none of it on the rows. */
   shouldUnsetWhatASortByARelationAggregateParked() {
     const pipeline = this.dialect.aggregationPipeline(MeasureUnitCategory, { $sort: { measureUnits: { $count: -1 } } });
-    const field = '_uql_sort_count_measureUnits';
-    expect(pipeline.at(-1)).toEqual({ $unset: [relTempField('sort', field), field] });
+    expect(pipeline.at(-1)).toEqual({ $unset: [TEMP_FIELD] });
   }
 
   /** A `$lookup` brings a relation in one row at a time, so there is nothing under it to rank by distance. */
@@ -1872,17 +1894,17 @@ class MongoDialectSpec implements Spec {
     const pipeline = this.dialect.aggregationPipeline(VectorDoc, {
       $sort: { name: 1, chunks: { vec: { $vector: [3, 4, 0], $distance: 'l2' } } },
     });
-    const field = '_uql_sort_min_chunks_vec';
+    const field = tempField('sort', 'min.chunks.vec');
     const [lookup, lifted] = pipeline;
 
-    expect(lookup.$lookup?.as).toBe(relTempField('sort', field));
+    expect(lookup.$lookup?.as).toBe(field);
     expect(lookup.$lookup?.pipeline?.at(-1)).toEqual({
       $group: { _id: null, [AGGREGATE_VALUE_ALIAS]: { $min: vectorDistanceExpr('vec', [3, 4, 0], 'l2') } },
     });
     expect(lifted.$addFields?.[field]).toBeDefined();
     // The distance orders first wherever it appears, as on the SQL dialects.
     expect(pipeline.find((stage) => stage.$sort)?.$sort).toEqual({ [field]: 1, name: 1 });
-    expect(pipeline.at(-1)).toEqual({ $unset: [relTempField('sort', field), field] });
+    expect(pipeline.at(-1)).toEqual({ $unset: [TEMP_FIELD] });
   }
 
   /** A many-to-many's lookup reads its junction's rows, so each is swapped for its target before the aggregate. */
@@ -2126,6 +2148,40 @@ class MongoDialectSpec implements Spec {
     expect(r20).toMatchObject({ $vectorSearch: { numCandidates: 200 } });
   }
 
+  /** `$group` keeps no order, so distinct rows a vector search ranked are ordered again by the distance they answer. */
+  shouldOrderTheDistinctRowsOfAVectorSearch() {
+    const $vector = [1, 2];
+    const read = this.dialect.readPlan(PlacedDoc, {
+      $select: { id: true },
+      $distinct: true,
+      $sort: { vec: { $vector, $project: 'far' } },
+      $limit: 5,
+    });
+    expect(read).toMatchObject({
+      pipeline: expect.arrayContaining([{ $replaceRoot: { newRoot: '$_id' } }, { $sort: { far: 1 } }]),
+    });
+    expect(() =>
+      this.dialect.readPlan(PlacedDoc, {
+        $select: { id: true },
+        $distinct: true,
+        $sort: { vec: { $vector } },
+        $limit: 5,
+      }),
+    ).toThrow('with $distinct unless it is projected');
+  }
+
+  /** MongoDB takes `$text` in a pipeline's first stage alone, so it comes ahead of the lookups the rest needs. */
+  shouldSearchTextAheadOfTheLookups() {
+    const stages = this.dialect.matchStages(SearchedDoc, { $text: { $value: 'x' }, lines: { price: 1 }, cheapest: 2 });
+    expect(stages[0]).toEqual({ $match: { $text: { $search: 'x' } } });
+    expect(stages.at(-1)).toMatchObject({ $match: { $expr: expect.anything() } });
+    const sorted = this.dialect.aggregationPipeline(SearchedDoc, {
+      $where: { $text: { $value: 'x' } },
+      $sort: { cheapest: 1 },
+    });
+    expect(sorted[0]).toEqual({ $match: { $text: { $search: 'x' } } });
+  }
+
   /** `$vectorSearch` has no offset: it ranks the skipped rows too, and the pipeline then drops them. */
   shouldSkipInsideAVectorSearch() {
     const read = this.dialect.readPlan(PlacedDoc, { $sort: { vec: { $vector: [1, 2] } }, $skip: 10, $limit: 5 });
@@ -2150,21 +2206,33 @@ class MongoDialectSpec implements Spec {
       pipeline: [
         { $vectorSearch: { limit: 5 } },
         { $lookup: { from: 'PlacedLine' } },
-        { $addFields: { cheapest: expect.anything() } },
-        { $unset: ['_uql_rel_field_cheapest'] },
-        { $project: { cheapest: 1 } },
+        { $addFields: { [tempField('field', 'cheapest')]: expect.anything() } },
+        { $project: { cheapest: `$${tempField('field', 'cheapest')}` } },
       ],
     });
   }
 
+  /** A relation aggregate a read only selects is looked up for the page's rows alone; one it sorts by, for every row. */
+  shouldReadASelectedRelationAggregateAfterThePage() {
+    const stagesOf = (q: Query<PlacedDoc>) =>
+      this.dialect.aggregationPipeline(PlacedDoc, q).flatMap((stage) => Object.keys(stage));
+    const page = { $select: { cheapest: true }, $limit: 5 } as const;
+    const lookup = ['$lookup', '$addFields'];
+
+    expect(stagesOf({ ...page, $sort: { id: 1 } })).toEqual(['$sort', '$limit', ...lookup, '$project']);
+    expect(stagesOf({ ...page, $sort: { cheapest: 1 } })).toEqual([...lookup, '$sort', '$limit', '$project']);
+    expect(stagesOf({ ...page, $where: { cheapest: 1 } })).toEqual([...lookup, '$match', '$limit', '$project']);
+  }
+
   /** The page a relation aggregate reads places its nulls as any ordering does, by a flag added before the `$sort`. */
   shouldPlaceTheNullsOfARelationAggregatesPage() {
+    const flag = tempField('nulls', 'price');
     const [stage] = this.dialect.aggregationPipeline(PlacedDoc, { $select: { cheapest: true } });
     expect(stage).toMatchObject({
       $lookup: {
         pipeline: [
-          { $addFields: { _uql_nulls_price: expect.anything() } },
-          { $sort: { _uql_nulls_price: 1, price: 1 } },
+          { $addFields: { [flag]: expect.anything() } },
+          { $sort: { [flag]: 1, price: 1 } },
           { $limit: 1 },
           { $group: { _id: null } },
         ],
@@ -2522,7 +2590,7 @@ class MongoDialectSpec implements Spec {
     });
     expect(pipeline).toContainEqual({ $addFields: { [TEXT_SCORE_ALIAS]: { $meta: 'textScore' } } });
     expect(pipeline).toContainEqual({ $sort: { [TEXT_SCORE_ALIAS]: 1, name: 1 } });
-    expect(pipeline.at(-1)).toEqual({ $unset: [TEXT_SCORE_ALIAS] });
+    expect(pipeline.at(-1)).toEqual({ $unset: [TEMP_FIELD] });
   }
 
   shouldProject$textRelevance() {

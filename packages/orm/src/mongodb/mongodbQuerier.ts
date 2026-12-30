@@ -14,7 +14,7 @@ import { AGGREGATE_VALUE_ALIAS } from '../dialect/aliases.js';
 import { getMeta, soleIdOf } from '../entity/index.js';
 import { AbstractQuerier } from '../querier/index.js';
 import { deletionOf, PAST_FILTERS } from '../query/filters.js';
-import { hasRequiredJoin } from '../query/queryJoins.js';
+import { countedRead, dropsRows } from '../query/queryJoins.js';
 import { foundRowWhere } from '../query/where.js';
 import { filledKeys, foundRowAssigned, keepsFoundRow } from '../query/writtenRow.js';
 import type {
@@ -190,21 +190,21 @@ export class MongodbQuerier extends AbstractQuerier implements MongoQuerier {
     q: Query<E>,
     opts?: StatementOptions,
   ): Promise<[E[], number]> {
-    if (!q.$distinct && !hasRequiredJoin(getMeta(entity), q)) {
+    if (!dropsRows(getMeta(entity), q)) {
       return super.internalFindManyAndCount(entity, q, opts);
     }
-    const { $sort: _sort, $skip: _skip, $limit: _limit, ...unpaged } = q;
-    const [founds, counted] = await Promise.all([
+    const counted = countedRead(getMeta(entity), q);
+    const [founds, totals] = await Promise.all([
       this.internalFindMany(entity, q, opts),
       this.execute('internalFindManyAndCount', (session) =>
         this.aggregateRows<Record<typeof AGGREGATE_VALUE_ALIAS, number>>(
           entity,
-          [...this.dialect.aggregationPipeline(entity, unpaged, opts), { $count: AGGREGATE_VALUE_ALIAS }],
+          [...this.dialect.aggregationPipeline(entity, counted, opts), { $count: AGGREGATE_VALUE_ALIAS }],
           session,
         ).toArray(),
       ),
     ]);
-    return [founds, counted[0]?.[AGGREGATE_VALUE_ALIAS] ?? 0];
+    return [founds, totals[0]?.[AGGREGATE_VALUE_ALIAS] ?? 0];
   }
 
   /** The pipeline `countDocuments` runs, spelled out so a relation condition gets its lookups and a page its stages. */

@@ -2,6 +2,19 @@
 
 Newest first, `[yyyy-mm-dd]`. One short paragraph per group of related changes: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [1.3.0] - 2026-12-30
+
+Check each to-many or one-to-one with `cascade: 'persist'` that you update: the children left out are now unlinked, not deleted, and the update is refused where their foreign key is required.
+
+- **Breaking (querier):** `cascade: 'persist'` deletes nothing: an update unlinks the children it leaves out, setting their foreign key to `null`, where it deleted them, moving a versioned one on, and is refused where that key cannot be `null`. A column of the key another relation reads too, a shared `tenantId`, keeps its value. Use `cascade: true` to delete them. Over HTTP, such an update needs the key's `wire` to take `'update'`, and no longer the children's to take `'delete'`.
+- **Fixed (querier):** `findManyAndCount` counts only the rows a `$required` relation keeps where its page is empty, on every SQL engine.
+- **Fixed (querier):** `$distinct` sorts by a relation aggregate or a JSON path it selects on every engine, where most refused it, and on CockroachDB and SQL Server places nulls (`ascNullsLast`). On CockroachDB, `findManyAndCount` populates a to-many whose rows join or sort by a to-one.
+- **Fixed (mongodb):** a `$sort` through a to-one orders by a field its `$select` leaves out, a relation aggregate of it, or a relation of its own, where it was ignored or failed.
+- **Fixed (mongodb):** a relation aggregate a read only filters or sorts by is left out of its rows, and one of a missing row sorts as SQL's does, a count as 0. A `$required` relation inside a populated one drops the rows with no match, as on SQL.
+- **Fixed (mongodb):** `$text` works beside a condition on a relation or a sort by a relation aggregate, where it was refused, and an aggregate grouped through two relations with a `$where` on the first groups right, where every row fell in one group. `$distinct` keeps a vector search's order, and its total counts rows apart by a score it projects.
+- **Fixed (mongodb):** an aggregate's `$sort` places nulls as it says (`ascNullsLast`), and a relation aggregate selected through a populated to-one is read, where it came back missing.
+- On MongoDB, a relation aggregate a read only selects is computed for its page's rows alone, not for every row it matches.
+
 ## [1.2.0] - 2026-12-29
 
 Check any query whose `$where` names a field one of its entity's filters reads: the filter now holds too. Upgrade if you use MongoDB, where two operators on one field could match more rows than asked, in a read, an update or a delete; or if a payload of yours can hold `undefined`, which an update wrote.

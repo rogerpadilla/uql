@@ -1,7 +1,7 @@
 import type { WireCall } from '../http/index.js';
 
 /** Numbers in `[0, 1)` drawn off `seed` (mulberry32), so a failing run repeats. */
-function randomOf(seed: number): () => number {
+export function randomOf(seed: number): () => number {
   let state = seed;
   return () => {
     state = (state + 0x6d2b79f5) | 0;

@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb';
 import { AbstractDialect } from '../dialect/abstractDialect.js';
+import { tempField } from '../dialect/aliases.js';
 import { assertSoleId, getMeta } from '../entity/index.js';
 import { fieldCodecOf, referenceKeys } from '../entity/metadata/definition.js';
 import { queriedView, findField, findMember } from '../entity/metadata/lookup.js';
@@ -170,7 +171,8 @@ export abstract class MongoConditionDialect extends AbstractDialect {
 
   /**
    * {@link columnOf} for a possibly dotted key: only the root is a field key, the rest addresses an
-   * embedded path (`kind.city` -> `<kind's column>.city`).
+   * embedded path (`kind.city` -> `<kind's column>.city`). A relation aggregate is read where the pipeline computes
+   * it, and answered under its column only where it is selected.
    */
   protected pathOf<E>(meta: EntityMeta<E>, key: string): string {
     const member = findMember(meta, key);
@@ -178,7 +180,7 @@ export abstract class MongoConditionDialect extends AbstractDialect {
       return `${this.columnOf(meta, member.key)}.${jsonPathKeys(member.path).join('.')}`;
     }
     assertReadable(meta, key);
-    return this.columnOf(meta, key);
+    return subqueryAggregateOf(findField(meta, key)) ? tempField('field', key) : this.columnOf(meta, key);
   }
 
   /**

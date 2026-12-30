@@ -25,6 +25,7 @@ import {
   type QuerySortOptions,
   aggregateCodecs,
   aggregateColumnField,
+  countedRead,
   resolveGroupJoins,
   resolveQueryJoins,
 } from '../query/queryJoins.js';
@@ -47,8 +48,10 @@ import {
   textWeightSteps,
 } from '../query/search.js';
 import {
+  assertDistinctStep,
   type ColumnMember,
   type MemberSortStep,
+  type SortStep,
   sortAggregateName,
   sortSteps,
   projectedAliases,
@@ -152,19 +155,6 @@ type SortTerm = SortOrder & {
   readonly output: boolean;
 };
 
-/** Refuses an ordering `SELECT DISTINCT` cannot take: it orders only by what it selects, which a join for the sort is not. */
-function assertDistinctStep(step: MemberSortStep): void {
-  if (step.join && !step.join.projected) {
-    const { path } = step.join;
-    throw new UqlUsageError(
-      `cannot $sort by relation '${path}' with $distinct unless '${path}' is populated: SELECT DISTINCT orders only by selected columns`,
-    );
-  }
-  if (step.kind === 'aggregate') {
-    throw new UqlUsageError(`cannot $sort by '${sortAggregateName(step)}' with $distinct: it is not a selected column`);
-  }
-}
-
 /** A sort term of a relation's rows as their aggregate orders by it: the column carrying it out. */
 export type SortRef = SortOrder & { readonly ref: string };
 
@@ -202,6 +192,8 @@ type ReadOptions = QueryRenderOptions & {
   readonly alias?: string;
   readonly json?: boolean;
   readonly carried?: boolean;
+  /** Where the rows are ordered from outside the statement, by the names their columns answer under. */
+  readonly outputs?: boolean;
 };
 
 /**
@@ -254,6 +246,12 @@ function projectedKeys<E>(
 }
 
 /** An item of a `$select` list, which only `sql()` fills: anything else arrived from an untyped client. */
+/** Whether `select` answers the field `key`. */
+function selectsKey<E>(meta: EntityMeta<E>, select: QuerySelectValue<E> | undefined, key: string): boolean {
+  const keys: readonly unknown[] = projectedKeys(meta, select);
+  return keys.includes(key);
+}
+
 function selectRaw(item: unknown): QuerySql {
   if (item instanceof QuerySql) {
     return item;
@@ -305,11 +303,14 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
    * paged: otherwise the aggregate reading them orders them, and sorting them first is wasted work.
    */
   private orderCarried(ctx: QueryContext, q: QueryPager, order: readonly SortRef[]): boolean {
-    if (!order.length || (q.$limit === undefined && q.$skip === undefined)) {
-      return false;
+    return (q.$limit !== undefined || q.$skip !== undefined) && this.orderBy(ctx, order);
+  }
+
+  private orderBy(ctx: QueryContext, order: readonly SortRef[]): boolean {
+    if (order.length) {
+      ctx.append(` ORDER BY ${order.map(({ ref, ...term }) => this.orderByTerm(ref, term)).join(', ')}`);
     }
-    ctx.append(` ORDER BY ${order.map(({ ref, ...term }) => this.orderByTerm(ref, term)).join(', ')}`);
-    return true;
+    return order.length > 0;
   }
 
   /**
@@ -449,7 +450,7 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
     const alias = opts.alias ?? this.resolveTableAlias(meta);
     const prefix = this.resolveRelationAwarePrefix(alias, opts, q.$populate, joins);
     const terms = this.projection(ctx, entity, q, { prefix, json: opts.json }, joins);
-    const carried = opts.carried ? this.carrySort(ctx, meta, q, { prefix, joins }) : undefined;
+    const carried = opts.carried ? this.carrySort(ctx, meta, q, { prefix, joins, outputs: opts.outputs }) : undefined;
     const columns = carried ? [...terms, ...carried.columns] : [...terms];
     if (totalAlias) {
       columns.push({ sql: this.totalOverExpr, key: totalAlias });
@@ -828,15 +829,10 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
    * instead of half a clause, and because a vector distance is the primary ordering wherever it appears.
    */
   private sortTerms<E>(ctx: QueryContext, meta: EntityMeta<E>, q: Query<E>, opts: QuerySortOptions): SortTerm[] {
-    const { $select, $sort } = q;
-    if (!hasKeys($sort)) {
+    if (!hasKeys(q.$sort)) {
       return [];
     }
-    const steps = sortSteps(meta, $sort, {
-      joins: opts.joins ?? NO_JOINS,
-      aliases: () => projectedAliases($select, $sort),
-      unjoinable: (path) => `cannot $sort by relation '${path}': this statement joins no relations`,
-    });
+    const steps = this.sortStepsOf(meta, q, opts.joins ?? NO_JOINS);
     // Ordered before they render, since each binds its values as it does.
     const ordered = steps.some(ranksByVector)
       ? [...steps.filter(ranksByVector), ...steps.filter((step) => !ranksByVector(step))]
@@ -854,6 +850,14 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
       return join
         ? this.memberSortTerms(ctx, join.meta, step, { ...opts, prefix: join.alias })
         : this.memberSortTerms(ctx, meta, step, opts);
+    });
+  }
+
+  private sortStepsOf<E>(meta: EntityMeta<E>, { $select, $sort = {} }: Query<E>, joins: QueryJoins): SortStep[] {
+    return sortSteps(meta, $sort, {
+      joins,
+      aliases: () => projectedAliases($select, $sort),
+      unjoinable: (path) => `cannot $sort by relation '${path}': this statement joins no relations`,
     });
   }
 
@@ -880,8 +884,8 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
         return [{ key: step.spec.search ? sortAggregateName(step) : path, expr, output: false, ...step.direction }];
       }
       case 'column':
-        if (!step.member) {
-          return [{ key, expr: this.escapeId(key), output: true, ...step.direction }];
+        if (!step.member || (opts.outputs && step.member.kind !== 'path')) {
+          return [{ key: path, expr: this.escapeId(path, true), output: true, ...step.direction }];
         }
         // A JSON path can sort by more than one reading, each carried under a name of its own.
         return this.sortColumns(ctx, meta, step.member, opts.prefix).map((expr, index) => ({
@@ -1010,14 +1014,18 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
   }
 
   /**
-   * How many rows a `$distinct` read returns: the deduplication runs after `COUNT(*)` and a window
-   * alike, so the deduplicated set is counted as a derived table, never paged.
+   * How many rows a read answers past its page, counted as a derived table: what its `$distinct` or a `$required`
+   * relation drops is dropped after a `COUNT(*)` over the filter alone. What it reads is {@link countedRead}'s.
    */
-  countDistinct<E>(ctx: QueryContext, entity: AbstractType<E>, q: Query<E>, opts?: QueryRenderOptions): void {
-    const read = this.readOptions(ctx, getMeta(entity), opts);
+  countRead<E>(ctx: QueryContext, entity: AbstractType<E>, q: Query<E>, opts?: QueryRenderOptions): void {
+    const meta = getMeta(entity);
+    const counted = countedRead(meta, q);
     this.countRows(ctx, () => {
-      this.select(ctx, entity, { ...q, $skip: undefined, $limit: undefined }, read);
-      this.search(ctx, entity, { $where: q.$where }, read);
+      const read = this.readOptions(ctx, meta, opts);
+      const joins = resolveQueryJoins(meta, counted, (path) => ctx.claimAlias(path));
+      this.select(ctx, entity, counted, read, joins);
+      // Its `$sort` only projects here: a derived table takes no `ORDER BY` on SQL Server, and a count needs none.
+      this.search(ctx, entity, { ...counted, $sort: undefined }, read, joins);
     });
   }
 
@@ -1255,10 +1263,67 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
     joins: QueryJoins,
     totalAlias?: string,
   ): ReadProjection {
+    if (q.$distinct && this.ordersOutside(getMeta(entity), q, joins)) {
+      return this.readDistinct(ctx, entity, q, opts, joins);
+    }
     const projection = this.select(ctx, entity, q, opts, joins, totalAlias);
     this.search(ctx, entity, q, opts, joins, projection.order);
     this.appendLock(ctx, entity, q, joins, opts.alias);
     return projection;
+  }
+
+  /**
+   * Whether distinct rows are ordered by what `SELECT DISTINCT` takes no `ORDER BY` of: a column it selects read as an
+   * expression, a relation's aggregate or a JSON path, or on some engines one whose nulls are placed. An ordering by
+   * what it does not select stays in the statement, for the engine to answer.
+   */
+  private ordersOutside<E>(meta: EntityMeta<E>, q: Query<E>, joins: QueryJoins): boolean {
+    if (!hasKeys(q.$sort) || (isSelectList(q.$select) && q.$select.some((item) => item[RAW_ALIAS] === undefined))) {
+      return false;
+    }
+    const { distinctPlacesNulls } = this.features;
+    const selected = (step: SortStep) => {
+      if (step.kind === 'vector') {
+        return step.search.$project !== undefined;
+      }
+      if (step.kind !== 'column') {
+        return step.kind === 'text' && step.project !== undefined;
+      }
+      const { join, member } = step;
+      return (
+        !member ||
+        (join ? selectsKey(join.meta, join.query.$select, member.key) : selectsKey(meta, q.$select, member.key))
+      );
+    };
+    const refused = (step: SortStep) =>
+      step.kind === 'column' &&
+      ((!!step.direction.nulls && !distinctPlacesNulls) ||
+        step.member?.kind === 'path' ||
+        !!step.member?.field.computed);
+    const steps = this.sortStepsOf(meta, q, joins);
+    return steps.some(refused) && steps.every(selected);
+  }
+
+  /** Distinct rows as a derived table, ordered and paged outside it by the names they answer under. */
+  private readDistinct<E>(
+    ctx: QueryContext,
+    entity: AbstractType<E>,
+    q: Query<E>,
+    opts: ReadOptions,
+    joins: QueryJoins,
+  ): ReadProjection {
+    const unpaged = { ...q, $skip: undefined, $limit: undefined };
+    const inner = ctx.createFragment();
+    // Across JSON a column answers as text, so its own value is carried out beside it to order by.
+    const carrying = { ...opts, carried: true, outputs: !opts.json };
+    const { terms, order = [] } = this.select(inner, entity, unpaged, carrying, joins);
+    this.search(inner, entity, unpaged, opts, joins, []);
+    const answered = opts.carried ? '*' : terms.map((term) => this.escapeId(relationTermKey(term), true)).join(', ');
+    ctx.append(`SELECT ${this.selectModifier(q)}${answered} FROM (${inner.sql}) ${this.escapeId(ROWS_ALIAS, true)}`);
+    const sorted = opts.carried ? this.orderCarried(ctx, q, order) : this.orderBy(ctx, order);
+    this.pager(ctx, q, sorted);
+    this.appendLock(ctx, entity, q, joins, opts.alias);
+    return { terms, order };
   }
 
   /**

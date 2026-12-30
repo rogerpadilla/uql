@@ -44,6 +44,19 @@ export function sortAggregateName({ path, spec }: Extract<MemberSortStep, { kind
   return `${path}.${spec.field ?? '$count'}`;
 }
 
+/** Refuses an ordering distinct rows cannot take: by what they hold alone, which a join for the sort is not. */
+export function assertDistinctStep(step: MemberSortStep): void {
+  if (step.join && !step.join.projected) {
+    const { path } = step.join;
+    throw new UqlUsageError(
+      `cannot $sort by relation '${path}' with $distinct unless '${path}' is populated: distinct rows are ordered only by selected columns`,
+    );
+  }
+  if (step.kind === 'aggregate') {
+    throw new UqlUsageError(`cannot $sort by '${sortAggregateName(step)}' with $distinct: it is not a selected column`);
+  }
+}
+
 /** Whether a step orders by nearness to a vector, which is the primary ordering wherever it appears. */
 export function ranksByVector(step: SortStep): boolean {
   return step.kind === 'vector' || (step.kind === 'aggregate' && step.spec.search !== undefined);

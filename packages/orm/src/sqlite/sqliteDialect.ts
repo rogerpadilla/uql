@@ -66,6 +66,8 @@ export const SQLITE_FEATURES: SqlDialectFeatures = {
   reportsWrites: ['insert', 'update', 'delete', 'upsert'],
   nullsSortLowest: true,
   nullsOrdering: 'clause',
+  windowBesideRelations: true,
+  distinctPlacesNulls: true,
   textSearchReadsIndex: true,
   textScoreIndexes: false,
   orderedJsonAggregates: true,

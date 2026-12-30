@@ -33,6 +33,8 @@ CREATE DATABASE IF NOT EXISTS test_view;
 CREATE DATABASE IF NOT EXISTS test_composite;
 CREATE DATABASE IF NOT EXISTS test_kept;
 CREATE DATABASE IF NOT EXISTS test_value_type;
+CREATE DATABASE IF NOT EXISTS test_generated;
+CREATE DATABASE IF NOT EXISTS test_generated_upsert;
 -- The user a native-policy suite connects as: not an admin, so the database holds it to them.
 CREATE USER IF NOT EXISTS uql_policy;
 -- The roles that suite's context binds, both granted to it: one its policies name, one reading past them.
