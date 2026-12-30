@@ -1,5 +1,6 @@
-import { foreignKeysOf, getMeta } from '../entity/metadata/definition.js';
+import { getMeta } from '../entity/metadata/definition.js';
 import { fieldOf, findField } from '../entity/metadata/lookup.js';
+import { foreignKeysOf } from '../entity/metadata/relations.js';
 import { fulltextWeights, textWeightSteps } from '../query/search.js';
 import type {
   IndexEntry,

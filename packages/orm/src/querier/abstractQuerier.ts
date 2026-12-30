@@ -1,6 +1,6 @@
 import { getContext, underNoCaller } from '../context/context.js';
 import { getMeta, idOf, namesEvery, namesKey, relationOf } from '../entity/index.js';
-import { type KeyedRow, soleId, whyReadOnly } from '../entity/metadata/definition.js';
+import { type KeyedRow, soleId, whyReadOnly } from '../entity/metadata/key.js';
 import { assertOwnRows } from '../entity/metadata/lookup.js';
 import { normalizeScalarFieldSelection, isPagedQuery } from '../query/clauses.js';
 import { withDeleted, accessOf, deletionOf, PAST_FILTERS } from '../query/filters.js';
@@ -586,10 +586,7 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
     return this.insertWritten(entity, payload, opts);
   }
 
-  /**
-   * What an insert reports: the ids, or the rows `returning` asks for, off the insert's own statement where
-   * {@link reportingWrites} can, else read back.
-   */
+  /** What an insert reports: the ids, or the rows `returning` asks for. */
   private insertWritten<E extends object>(
     entity: Type<E>,
     payload: readonly EntityWrite<E>[],
@@ -597,26 +594,30 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
   ): Promise<NonNullable<WrittenId<E>>[] | Partial<E>[]> {
     const meta = writableMeta(entity);
     const keys = returnedKeys(meta, opts?.returning);
-    const reportingWrites = keys && this.reportingWrites(meta, 'insert');
-    if (!keys || !reportingWrites || !payload.length) {
-      return this.writtenOrReadBack(entity, () => this.insertIds(entity, payload), opts);
+    if (!keys || !payload.length) {
+      return this.insertIds(entity, payload);
     }
-    return this.inserting(entity, payload, (rows) => this.insertReturning(reportingWrites, entity, rows, keys));
+    const write = () => this.inserting(entity, payload, (rows) => this.insertReturning(entity, rows, keys));
+    return this.reportingWrites(meta, 'insert') ? write() : this.atomically(write);
   }
 
-  /** Inserts `rows` as {@link insertRows} does, reporting each with the fields `keys` names off its own statement. */
+  /**
+   * Inserts `rows` as {@link insertRows} does, answering each with the fields `keys` names: off the insert's own
+   * statement where {@link reportingWrites} can, else read back.
+   */
   private async insertReturning<E extends object>(
-    writes: ReportingWrites,
     entity: Type<E>,
     rows: E[],
     keys: readonly FieldKey<E>[],
   ): Promise<Partial<E>[]> {
-    const read = [...new Set([...keys, ...getMeta(entity).ids])];
-    return this.returned(
-      entity,
-      await this.insertRows(entity, rows, (inserted) => writes.insert(entity, inserted, read)),
-      keys,
-    );
+    const meta = getMeta(entity);
+    const writes = this.reportingWrites(meta, 'insert');
+    if (!writes) {
+      return this.readBack(entity, await this.insertedIds(entity, rows), keys);
+    }
+    const read = [...new Set([...keys, ...meta.ids])];
+    const inserted = await this.insertRows(entity, rows, (batch) => writes.insert(entity, batch, read));
+    return this.returned(entity, inserted, keys);
   }
 
   /**
@@ -627,17 +628,13 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
     entity: Type<E>,
     payload: readonly EntityWrite<E>[],
   ): Promise<NonNullable<WrittenId<E>>[]> {
-    if (!payload.length) {
-      return [];
-    }
-    return this.inserting(entity, payload, (rows) => this.insertedIds(entity, rows));
+    return payload.length ? this.inserting(entity, payload, (rows) => this.insertedIds(entity, rows)) : [];
   }
 
   /** Inserts `rows` as {@link insertRows} does, answering the key each got. */
   private async insertedIds<E extends object>(entity: Type<E>, rows: E[]): Promise<NonNullable<WrittenId<E>>[]> {
-    const meta = getMeta(entity);
     await this.insertRows(entity, rows, this.insertUnreported(entity));
-    return writtenIds(meta, rows);
+    return writtenIds(getMeta(entity), rows);
   }
 
   /** An insert of rows of `entity` that reports none: their keys land on them. */
@@ -659,29 +656,13 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
   }
 
   /**
-   * The ids `write` reports, or, where `opts` asks for `returning`, the rows they name, read back
-   * {@link atomically} with the write and only the fields it lists.
-   */
-  private writtenOrReadBack<E extends object>(
-    entity: Type<E>,
-    write: () => Promise<NonNullable<WrittenId<E>>[]>,
-    opts: WriteOptions<E> | undefined,
-    read?: StatementOptions,
-  ): Promise<NonNullable<WrittenId<E>>[] | Partial<E>[]> {
-    const keys = returnedKeys(getMeta(entity), opts?.returning);
-    return keys ? this.atomically(async () => this.readBack(entity, await write(), keys, read)) : write();
-  }
-
-  /**
    * The rows `ids` names, in their order, each with only the fields `keys` names: {@link AS_STORED}, as the statement
-   * that wrote them would report them, whatever a filter or a policy now says of them. `opts` reads those a write may
-   * have found and left as they were, which its caller sees only where a policy lets them.
+   * that wrote them would report them, whatever a filter or a policy now says of them.
    */
   private async readBack<E extends object>(
     entity: Type<E>,
     ids: readonly EntityId<E>[],
     keys: readonly FieldKey<E>[],
-    opts: StatementOptions = AS_STORED,
   ): Promise<Partial<E>[]> {
     if (!ids.length) {
       return [];
@@ -690,7 +671,7 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
     const named = ids.map((id) => whereIds(meta, id));
     const rows: E[] = [];
     for (const q of this.keyedReads(meta.ids, named, [...keys, ...meta.ids])) {
-      rows.push(...(await this.internalFindMany(entity, q, opts)));
+      rows.push(...(await this.internalFindMany(entity, q, AS_STORED)));
     }
     const byKey = new Map(rows.map((row) => [rowKey(row, meta.ids), row]));
     return this.returned(
@@ -1219,36 +1200,23 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
     const [entity, q, payload, opts] = payloadArgs(args);
     const meta = writableMeta(entity);
     const keys = returnedKeys(meta, opts?.returning);
-    const reportingWrites = keys && this.reportingWrites(meta, 'upsert');
     // Fires `beforeUpsert`/`afterUpsert`: whether a found row is updated is the database's to decide, so neither the
     // insert's nor the update's pair fits. How to write is decided on the rows the hooks hand over: one naming no
     // conflict key conflicts with none, so it is written as an insert.
     const branch = upsertBranch(q);
-    if (!keys || !reportingWrites) {
-      return this.writtenOrReadBack(
-        entity,
-        () =>
-          this.hooked(entity, 'Upsert', payload, (rows) =>
-            this.writeEach(rows, branch, {
+    const write = () =>
+      this.hooked<E, NonNullable<WrittenId<E>>[] | Partial<E>[]>(entity, 'Upsert', payload, (rows) =>
+        keys
+          ? this.writeEach(rows, branch, {
+              insert: (inserts) => this.insertReturning(entity, inserts, keys),
+              upsert: (upserts) => this.upsertReturning(entity, q, upserts, keys),
+            })
+          : this.writeEach(rows, branch, {
               insert: (inserts) => this.insertedIds(entity, inserts),
-              upsert: (upserts) => this.upsertIds(entity, q, upserts, this.upsertsByReading(meta, q, upserts)),
+              upsert: (upserts) => this.upsertIds(entity, q, upserts),
             }),
-          ),
-        opts,
-        keepsFoundRow(q) || q.$where ? PAST_FILTERS : AS_STORED,
       );
-    }
-    return this.atomically(() =>
-      this.hooked(entity, 'Upsert', payload, (rows) =>
-        this.writeEach(rows, branch, {
-          insert: (inserts) => this.insertReturning(reportingWrites, entity, inserts, keys),
-          upsert: async (upserts) =>
-            this.upsertsByReading(meta, q, upserts)
-              ? this.readBack(entity, await this.upsertIds(entity, q, upserts, true), keys)
-              : this.upsertReturning(reportingWrites, entity, q, upserts, keys),
-        }),
-      ),
-    );
+    return keys ? this.atomically(write) : write();
   }
 
   /**
@@ -1264,16 +1232,17 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
     );
   }
 
-  /** Upserts `rows`, each naming every conflict key, reading first where `reads`: the id each got. */
+  /** Upserts `rows`, each naming every conflict key: the id each got. */
   private async upsertIds<E extends object>(
     entity: Type<E>,
     q: QueryUpsert<E>,
     rows: E[],
-    reads: boolean,
   ): Promise<NonNullable<WrittenId<E>>[]> {
     const meta = getMeta(entity);
     guardRows(this.dialect.policies, meta, rows, 'insert');
-    const ids = reads ? await this.readThenUpsert(entity, q, rows) : await this.reportedOrKeptIds(entity, q, rows);
+    const ids = this.upsertsByReading(meta, q, rows)
+      ? await this.readThenUpsert(entity, q, rows)
+      : await this.reportedOrKeptIds(entity, q, rows);
     return rows.map((row, index) => adoptId(meta, row, ids[index] ?? this.unmatched(entity, q, row)));
   }
 
@@ -1322,18 +1291,21 @@ export abstract class AbstractQuerier extends QuerierSession implements Querier 
   }
 
   /**
-   * An upsert of one statement, of rows each naming every conflict key, reporting each row as it stands after it: off
-   * its `RETURNING` where it wrote the row, else, where its `$where` or `$update: false` kept it, read by the
-   * conflict keys.
+   * Upserts `rows`, each naming every conflict key, answering each as it stands after it with the fields `keys` names:
+   * off the upsert's `RETURNING` where it wrote the row, else, where its `$where` or `$update: false` kept it, read by
+   * the conflict keys; and all read back where {@link reportingWrites} cannot, or the upsert reads first.
    */
   private async upsertReturning<E extends object>(
-    writes: ReportingWrites,
     entity: Type<E>,
     q: QueryUpsert<E>,
     rows: E[],
     keys: readonly FieldKey<E>[],
   ): Promise<Partial<E>[]> {
     const meta = getMeta(entity);
+    const writes = this.upsertsByReading(meta, q, rows) ? undefined : this.reportingWrites(meta, 'upsert');
+    if (!writes) {
+      return this.readBack(entity, await this.upsertIds(entity, q, rows), keys);
+    }
     const read = [...new Set([...keys, ...meta.ids, ...getKeys(q.$conflict)])];
     guardRows(this.dialect.policies, meta, rows, 'insert');
     const written = await this.withKept(

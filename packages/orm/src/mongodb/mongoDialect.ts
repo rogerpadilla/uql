@@ -1,7 +1,8 @@
 import type { Document } from 'mongodb';
 import { fieldOf, getMeta, soleIdOf } from '../entity/index.js';
-import { codecOf, fieldCodecOf, referenceKeys } from '../entity/metadata/definition.js';
+import { codecOf, fieldCodecOf } from '../entity/metadata/codec.js';
 import { findField } from '../entity/metadata/lookup.js';
+import { referenceKeys } from '../entity/metadata/relations.js';
 import { foldJson, type JsonArrayWrites, type JsonWrites, writesKeys, isJsonUpdateOp } from '../query/jsonUpdate.js';
 import { fieldUpdateOf, fillOnFields, filterFieldKeys, isFieldUpdateOp } from '../query/writtenRow.js';
 import type {

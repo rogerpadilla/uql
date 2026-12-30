@@ -15,7 +15,7 @@ import { MergeSqlDialect } from '../dialect/mergeSqlDialect.js';
 import { type CarriedFields, type RelationRows, type SelectTerm, relationTermKey } from '../dialect/readSqlDialect.js';
 import { ANSI_SQL_VALUES, isolationSetBefore } from '../dialect/syntaxSqlDialect.js';
 import { getMeta } from '../entity/index.js';
-import { generatedKeyOf, type KeyedRow, soleId } from '../entity/metadata/definition.js';
+import { generatedKeyOf, type KeyedRow, soleId } from '../entity/metadata/key.js';
 import { assertNonNegativeInteger } from '../query/clauses.js';
 import { keySet } from '../query/where.js';
 import { canonicalToSql, resolveColumnCanonicalType } from '../schema/canonicalType.js';

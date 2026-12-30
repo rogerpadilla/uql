@@ -28,8 +28,9 @@ import { escapeAnsiSqlLiteral } from '../util/sqlLiteral.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { VectorSqlDialect } from './vectorSqlDialect.js';
 
-/** Conditions joined by `AND`, parenthesized where there is more than one. */
-export function conjunction(parts: readonly string[]): string {
+/** Conditions joined by `AND`, parenthesized where there is more than one. An empty one, a `$not` of nothing, is none. */
+export function conjunction(conditions: readonly string[]): string {
+  const parts = conditions.filter(Boolean);
   return parts.length > 1 ? `(${chain(parts, 'AND')})` : parts.join('');
 }
 

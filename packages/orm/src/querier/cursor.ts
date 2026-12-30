@@ -1,4 +1,4 @@
-import { fieldCodecOf } from '../entity/metadata/definition.js';
+import { fieldCodecOf } from '../entity/metadata/codec.js';
 import { findField } from '../entity/metadata/lookup.js';
 import type { EntityMeta, FieldKey } from '../type/index.js';
 import { entityName, getKeys, isRecord } from '../util/object.util.js';

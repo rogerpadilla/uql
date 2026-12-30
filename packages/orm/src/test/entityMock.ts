@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import {
+  AfterInsert,
   BeforeInsert,
   Computed,
   Entity,
@@ -12,7 +13,7 @@ import {
   OneToOne,
 } from '../entity/index.js';
 import { $context } from '../query/contextRefs.js';
-import { fixedKey, idKey, type Json, versionKey } from '../type/index.js';
+import { fixedKey, type HookContext, idKey, type Json, versionKey } from '../type/index.js';
 import { sql } from '../util/index.js';
 
 declare module '../type/index.js' {
@@ -1033,6 +1034,18 @@ export class BookingLine {
   @Field(f.string().id().onInsert(uuidv7)) id?: string;
   @Field(f.references(() => Booking).nullable()) bookingId?: string | null;
   @ManyToOne(() => Booking, { references: (line) => line.bookingId }) booking?: Booking;
+}
+
+/** Marked in the database by a hook, once written. */
+@Entity()
+export class Stamped {
+  @Field(f.string().id()) id!: string;
+  @Field(f.string().nullable()) mark?: string | null;
+
+  @AfterInsert()
+  async stamp({ querier }: HookContext) {
+    await querier.updateOneById(Stamped, this.id, { mark: 'stamped' });
+  }
 }
 
 /** A child that cannot soft-delete, so a soft-deleted {@link Shipment} keeps it. */

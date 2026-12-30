@@ -12,7 +12,7 @@ import {
   type QueryWhereFieldOp,
   VECTOR_QUERY_KEYS,
 } from '../type/index.js';
-import { getKeys, hasKeys, isPlainObject, someKey } from '../util/object.util.js';
+import { getKeys, hasKeys, isOperatorKey, isPlainObject, someKey } from '../util/object.util.js';
 import { escapeRegExp } from '../util/string.util.js';
 import { kindOf, UqlUsageError } from '../util/uqlError.js';
 
@@ -85,7 +85,8 @@ export function whereOperators(val: unknown, refusal: string): [QueryWhereFieldO
   const ops = Array.isArray(val) ? { $in: val } : isPlainObject(val) ? val : { $eq: val };
   return Object.entries(ops).map(([op, value]) => {
     if (!isFieldOp(op)) {
-      throw new UqlUsageError(`${refusal}: ${op}`);
+      const hint = isOperatorKey(op) ? '' : `. Filter inside a JSON column by its path: { 'column.${op}': value }`;
+      throw new UqlUsageError(`${refusal}: ${op}${hint}`);
     }
     return [op, value];
   });

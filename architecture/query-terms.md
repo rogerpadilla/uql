@@ -34,4 +34,6 @@ The same shape, on `AbstractDialect`: each file reads only those before it. One 
 4. `MongoAggregateDialect`: groups, and the views read by a find or a group.
 5. `MongoDialect`: what a document holds of a row, read and written.
 
+**A condition is read once.** `renderFilter` writes a `$where` as a filter of MongoDB's own operators, and where no `$match` can sit, an aggregate's own `$where`, `filterExpression` turns that filter into an expression. So an expression knows only the few operators a filter is made of, and never what a uql operator means.
+
 **What a pipeline computes for itself lives under one field**, `_uql_temp`: a relation condition's rows, a relation aggregate, a null flag, a score, the row of a relation only a `$sort` reads. Every clause reads a value there through `pathOf` or `joinedPath`, and `answerStages` alone puts one under a name the caller asked for. So a read cannot leak a value it only filtered or ordered by, and takes them all out with one `$unset`, or none where it projects. `readStages` holds the one order the stages run in; a new clause adds its stages to a part of it, and no removal of its own.

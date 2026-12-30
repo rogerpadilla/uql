@@ -1,4 +1,4 @@
-import type { KeyedRow } from '../entity/metadata/definition.js';
+import type { KeyedRow } from '../entity/metadata/key.js';
 import { fieldOf, findField, findRelation } from '../entity/metadata/lookup.js';
 import type {
   CascadeType,

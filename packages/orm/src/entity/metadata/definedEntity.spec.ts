@@ -5,7 +5,9 @@ import { Entity, f, Field, ManyToOne, OneToOne } from '../index.js';
 import { Dog } from './definedFixture/animal.js';
 import { Author } from './definedFixture/author.js';
 import { Book } from './definedFixture/book.js';
-import { defineEntity, generatedKeyOf, getMeta, referenceKeys, removeEntity } from './definition.js';
+import { defineEntity, getMeta, removeEntity } from './definition.js';
+import { generatedKeyOf } from './key.js';
+import { referenceKeys } from './relations.js';
 
 it('should register the class defineEntity declares, its relations once first read', () => {
   expect(getMeta(Author)).toMatchObject({ name: 'Author', ids: ['id'] });

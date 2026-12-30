@@ -1,4 +1,4 @@
-import { type KeyedRow, soleIdOf } from '../entity/metadata/definition.js';
+import { type KeyedRow, soleIdOf } from '../entity/metadata/key.js';
 import type {
   EntityData,
   EntityId,

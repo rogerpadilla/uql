@@ -1,4 +1,5 @@
-import { getMeta, idOf, namesKey } from '../entity/metadata/definition.js';
+import { getMeta } from '../entity/metadata/definition.js';
+import { idOf, namesKey } from '../entity/metadata/key.js';
 import { relationOf } from '../entity/metadata/lookup.js';
 import { deletionOf, PAST_FILTERS } from '../query/filters.js';
 import {

@@ -1,6 +1,7 @@
 import { underNoCaller } from '../context/context.js';
 import { getMeta } from '../entity/index.js';
-import { generatedKeyOf, type KeyedRow, soleId, codecOf } from '../entity/metadata/definition.js';
+import { codecOf } from '../entity/metadata/codec.js';
+import { generatedKeyOf, type KeyedRow, soleId } from '../entity/metadata/key.js';
 import { findField, materializedView } from '../entity/metadata/lookup.js';
 import { deletionOf } from '../query/filters.js';
 import { isJsonUpdateOp } from '../query/jsonUpdate.js';

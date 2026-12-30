@@ -4,7 +4,6 @@ import { SUM_COUNT_ALIAS, TEMP_FIELD } from '../dialect/aliases.js';
 import { getMeta } from '../entity/index.js';
 import { materializedView, queriedView, findField } from '../entity/metadata/lookup.js';
 import { assertAggregateColumns, type ParsedGroupEntry, parseGroupMap } from '../query/aggregate.js';
-import { GROUP_OPS } from '../query/operators.js';
 import {
   aggregateCodecs,
   aggregateColumnField,
@@ -13,19 +12,11 @@ import {
   resolveGroupJoins,
 } from '../query/queryJoins.js';
 import { assertNoUndefined, parseSortDirection } from '../query/where.js';
-import { whereTerm } from '../query/whereTerm.js';
-import type {
-  EntityMeta,
-  QueryAggregate,
-  StatementOptions,
-  QueryWhere,
-  AbstractType,
-  ViewMeta,
-} from '../type/index.js';
-import { keepsColumn, subqueryAggregateOf, getKeys, hasKeys, isPlainObject } from '../util/index.js';
+import type { EntityMeta, QueryAggregate, StatementOptions, AbstractType, ViewMeta } from '../type/index.js';
+import { keepsColumn, subqueryAggregateOf, getKeys, hasKeys } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import type { FieldCodec } from '../util/valueCodec.js';
-import { assertNoRaw, allOf, isNullExpr } from './mongoConditionDialect.js';
+import { isNullExpr } from './mongoConditionDialect.js';
 import { sortBy } from './mongoFilterDialect.js';
 import {
   type MongoAggregationPipelineEntry,
@@ -132,7 +123,7 @@ export abstract class MongoAggregateDialect extends MongoReadDialect {
    * `$project` reads each result from. `lookups` puts on each matched row the relation aggregates and conditions the
    * group reads, but for those the `matched` temporaries put there already.
    */
-  private buildGroupSpec<E>(
+  private buildGroupSpec<E extends Document>(
     meta: EntityMeta<E>,
     groupEntries: ParsedGroupEntry<E>[],
     joins: QueryJoins,
@@ -162,7 +153,9 @@ export abstract class MongoAggregateDialect extends MongoReadDialect {
       if (field !== undefined) {
         this.appendAggregateField(meta, field, lookup);
       }
-      const test = entry.where && this.whereExpression(meta, entry.where, lookup);
+      // An aggregate's own `$where`: one asking nothing passes every row.
+      const filter = this.renderFilter(meta.entity, entry.where, lookup);
+      const test = hasKeys(filter) && this.filterExpression(filter);
       // What the accumulator reads from a row its own `$where` passes, and from one it does not.
       const read = (passed: unknown, failed: unknown) => (test ? { $cond: [test, passed, failed] } : passed);
       columns[entry.alias] = 1;
@@ -208,41 +201,6 @@ export abstract class MongoAggregateDialect extends MongoReadDialect {
     return `${joinedPath(join)}.${this.columnOf(join.meta, key)}`;
   }
 
-  /**
-   * An aggregate's own `$where` as the expression a `$cond` tests, matching the rows {@link renderFilter}
-   * would: a `$match` cannot sit inside a `$group`, and `$text`, bound to the pipeline's first stage, is
-   * refused by name. `lookup` gathers the lookups it tests: a relation condition's, and a relation aggregate's.
-   * `undefined` where it holds no condition, a group of none included, so every row passes.
-   */
-  private whereExpression<E>(meta: EntityMeta<E>, where: QueryWhere<E>, lookup: Lookup): unknown {
-    const terms = getKeys(where).flatMap((key): unknown[] => {
-      const val: unknown = where[key];
-      const term = whereTerm(meta, key, val);
-      if (term.kind === 'group') {
-        const { join, negate } = GROUP_OPS[term.op];
-        const clauses = term.clauses.flatMap((clause) => {
-          assertNoRaw(clause, 'an aggregate $where');
-          return this.whereExpression(meta, clause, lookup) ?? [];
-        });
-        if (!clauses.length) {
-          return [];
-        }
-        return [negate ? { $not: [{ [join]: clauses }] } : { [join]: clauses }];
-      }
-      if (term.kind === 'text' || term.kind === 'subquery') {
-        throw new UqlUsageError(`aggregate $where operator '${key}' is not supported on MongoDB`);
-      }
-      if (term.kind === 'relation') {
-        assertNoRaw(val, 'an aggregate $where');
-        return [this.relationExpression(meta, key, val, lookup)];
-      }
-      this.appendAggregateField(meta, key, lookup);
-      const read = this.operandOf(meta, 'an aggregate $where');
-      return [this.fieldExpression(`$${this.pathOf(meta, key)}`, this.compared(meta, key, val), read)];
-    });
-    return terms.length ? allOf(terms) : undefined;
-  }
-
   /** The aliases of the columns holding a key MongoDB stores as an `ObjectId`: a grouped one's, a `$min`'s or a `$max`'s. */
   private keyAliases<E>(
     meta: EntityMeta<E>,
@@ -264,20 +222,15 @@ export abstract class MongoAggregateDialect extends MongoReadDialect {
     codecs: ReadonlyMap<string, FieldCodec>,
     keys: ReadonlySet<string>,
   ): Record<string, unknown> {
-    const filter: Record<string, unknown> = {};
     assertNoUndefined(having, '$having');
-    for (const [alias, condition] of Object.entries(having)) {
-      const compared = this.comparedAs(keys.has(alias), codecs.get(alias), condition);
-      // Classified exactly as the SQL side classifies a `$where`/`$having` value, so the two agree
-      // on identical input. Keeping only numbers and objects dropped a string or boolean without a
-      // word, handing back every group instead of the filtered ones.
-      if (isPlainObject(compared)) {
-        filter[alias] = this.transformOperators(compared, 'unsupported HAVING operator');
-      } else {
-        filter[alias] = Array.isArray(compared) ? { $in: compared } : compared;
-      }
-    }
-    return filter;
+    const filters = Object.entries(having).map(([alias, condition]) =>
+      this.fieldFilter(
+        alias,
+        this.comparedAs(keys.has(alias), codecs.get(alias), condition),
+        'unsupported HAVING operator',
+      ),
+    );
+    return Object.assign({}, ...filters);
   }
 
   /** An aggregate's rows with each column read as a find reads its field: {@link columnDecoder}. */

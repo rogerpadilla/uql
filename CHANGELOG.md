@@ -2,6 +2,15 @@
 
 Newest first, `[yyyy-mm-dd]`. One short paragraph per group of related changes: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [1.3.1] - 2026-12-30
+
+On MongoDB, check any `$where` comparing a JSON field with a whole object, which was never documented: it is now refused, as on SQL.
+
+- **Fixed (mongodb):** `{ kind: { public: 1 } }` on a JSON field is refused, as on SQL, where it matched only documents holding that exact object. Filter by path, `{ 'kind.public': 1 }`. On every engine it no longer compiles, and the error names the path form.
+- **Fixed (mysql, mongodb):** `returning` on an insert or an upsert is the row as written, as on the other engines, where it also showed what an after hook then changed.
+- **Fixed (querier):** a condition asking nothing is none on every engine: `{ $not: {} }` beside another operator, `{ $ne: 'a', $not: {} }`, and an empty one in `$having` were invalid SQL, and on MongoDB a read refused an empty `$not` and took an empty map as a value.
+- **Fixed (mongodb):** an aggregate's own `$where` is read as a query's is, so the two match the same rows and refuse the same input: an `$in` given no list, or `sql` under a `$startsWith`, by name.
+
 ## [1.3.0] - 2026-12-30
 
 Check each to-many or one-to-one with `cascade: 'persist'` that you update: the children left out are now unlinked, not deleted, and the update is refused where their foreign key is required.

@@ -295,6 +295,45 @@ export class QueryGenerator {
     });
   }
 
+  /**
+   * A condition of any shape on a book: every operator, alone or several on one field, negated and grouped, on columns
+   * holding nulls too. Engines read some of these apart, a negated null above all, but one engine reads each one way.
+   */
+  condition(depth = 2): QueryWhere<Book> {
+    const { pick } = this;
+    if (depth && pick.chance(35)) {
+      const clauses = Array.from({ length: pick.below(3) }, () => this.condition(depth - 1));
+      return { [pick.one(['$and', '$or', '$not', '$nor'] as const)]: clauses };
+    }
+    const fields = {
+      genre: this.fieldCondition(['art', 'bio', 'sci', 'b', null]),
+      title: this.fieldCondition(['ark', 'bay', 'elm', 'a']),
+      price: this.fieldCondition([5, 10, 20, null]),
+    };
+    return { ...pick.some(fields, 45), ...this.maybe(15, { reviews: this.reviewWhere() }) };
+  }
+
+  private fieldCondition<T extends string | number | null>(values: readonly T[], depth = 1): object | T | T[] {
+    const { pick } = this;
+    const list = () => values.filter(() => pick.chance(50));
+    const value = () => pick.one(values.filter((it) => it !== null));
+    const text = { $startsWith: 'b', $endsWith: 'o', $includes: 'i', $like: '%r_', $ilike: 'B%', $regex: '^[ab]' };
+    const operators = {
+      $eq: pick.one(values),
+      $ne: pick.one(values),
+      $gt: value(),
+      $lte: value(),
+      $between: [value(), value()],
+      $in: list(),
+      $nin: list(),
+      $isNull: pick.chance(50),
+      $isNotNull: pick.chance(50),
+      ...(typeof value() === 'string' && text),
+      ...(depth && { $not: this.fieldCondition(values, depth - 1) }),
+    };
+    return pick.chance(15) ? list() : pick.chance(15) ? pick.one(values) : pick.some(operators, 18);
+  }
+
   /** An upsert of one to three rows, each of a code of its own, some found and some new. */
   upsert(): { readonly query: QueryUpsert<Stock>; readonly rows: Partial<Stock>[] } {
     const { pick } = this;

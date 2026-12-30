@@ -3,7 +3,7 @@ import { AGGREGATE_VALUE_ALIAS, KEY_DEFAULT_ALIAS, TOTAL_ALIAS } from '../dialec
 import type { AbstractSqlDialect } from '../dialect/index.js';
 import type { SelectTerm } from '../dialect/readSqlDialect.js';
 import { getMeta } from '../entity/index.js';
-import { generatedKeyOf, idOf, namesKey, soleId } from '../entity/metadata/definition.js';
+import { generatedKeyOf, idOf, namesKey, soleId } from '../entity/metadata/key.js';
 import { contextEntries, nextBinding, NOTHING_BOUND, roleOf, unsettled } from '../query/policy.js';
 import { aggregatesRelations, dropsRows } from '../query/queryJoins.js';
 import { getInsertFieldKeys, insertShapeOf } from '../query/writtenRow.js';

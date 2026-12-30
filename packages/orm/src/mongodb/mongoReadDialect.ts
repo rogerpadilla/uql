@@ -75,11 +75,6 @@ type ExtractedVectorSort<E> = {
   readonly regularSort: QuerySortMap<E>;
 };
 
-/** Whether a join drops the rows it finds no match for, being `$required` or joining a relation that is. */
-function requiresMatch(join: QueryJoin, joins: QueryJoins): boolean {
-  return join.required || [...joins.values()].some((it) => it.parent === join && requiresMatch(it, joins));
-}
-
 /** Atlas rejects a `$vectorSearch` asking for more candidates than this. */
 const MAX_NUM_CANDIDATES = 10_000;
 
@@ -378,8 +373,7 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
     // A `$required` relation drops parents when it unwinds, and an ordering may read a field only a
     // lookup produces: either one puts the lookups first, as an INNER JOIN does. Otherwise paging
     // first is equivalent and spares the lookups the rows it cuts.
-    const lookupsFirst =
-      this.sortsRelations(entity, q.$sort) || [...joins.values()].some((join) => requiresMatch(join, joins));
+    const lookupsFirst = this.sortsRelations(entity, q.$sort) || [...joins.values()].some((join) => join.required);
     const stages = dedup.length
       ? [...found.stages, ...scored, ...lookups, ...related, ...answer, ...dedup, ...sort, ...pager]
       : [
@@ -479,7 +473,7 @@ export abstract class MongoReadDialect extends MongoFilterDialect {
       stages.push(
         this.lookupRows(join.meta, this.joinKeys(parentMeta, join.meta, join.relation), [...rows, ...answer], field),
         // A `$required` relation drops parents with no match, as an INNER JOIN does, those of the relations it joins too.
-        { $unwind: { path: `$${field}`, preserveNullAndEmptyArrays: !requiresMatch(join, joins) } },
+        { $unwind: { path: `$${field}`, preserveNullAndEmptyArrays: !join.required } },
       );
       // A row no `$populate` asked for is itself one of the pipeline's own values, and goes with them.
       if (join.projected) {

@@ -1,5 +1,5 @@
 import { getMeta, relationOf } from '../entity/index.js';
-import { codecOf } from '../entity/metadata/definition.js';
+import { codecOf } from '../entity/metadata/codec.js';
 import { findField, findRelation } from '../entity/metadata/lookup.js';
 import type {
   EntityMeta,
@@ -269,7 +269,9 @@ function addPopulateJoins<E>(
   for (const key of getRelationRequestSummary(meta, populate).joinableKeys) {
     const relation = relationOf(meta, key);
     const { query, required } = parseRelationAtKey(key, populate);
-    const join = addJoin(joins, claimAlias, parent, key, relation, query, required, true);
+    // A row over a `$required` one goes with it, so it is required too.
+    const drops = required || !!requiredPopulate(getMeta(relation.entity()), query.$populate);
+    const join = addJoin(joins, claimAlias, parent, key, relation, query, drops, true);
     addPopulateJoins(joins, claimAlias, join.meta, query.$populate, join);
   }
 }

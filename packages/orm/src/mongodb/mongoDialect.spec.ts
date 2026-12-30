@@ -652,7 +652,7 @@ class MongoDialectSpec implements Spec {
       this.dialect.buildAggregateStages(Item, {
         $select: { n: { $count: '*', $where: { salePrice: { $gt: sql`1` } } } },
       }),
-    ).toThrow('sql() in an aggregate $where is not supported on MongoDB');
+    ).toThrow('sql() in $where is not supported on MongoDB');
   }
 
   shouldRefuseComparingAFieldWithOneOfAnotherCollection() {
@@ -1350,6 +1350,9 @@ class MongoDialectSpec implements Spec {
   }
 
   shouldPassThroughElemMatchOperator() {
+    expect(this.dialect.where(JsonRecord, { entries: { $elemMatch: { foo: { $not: {} }, bar: 1 } } })).toStrictEqual({
+      entries: { $elemMatch: { bar: 1 } },
+    });
     expect(this.dialect.where(JsonRecord, { entries: { $elemMatch: { foo: 'bar' } } })).toEqual({
       entries: { $elemMatch: { foo: 'bar' } },
     });
@@ -1553,12 +1556,7 @@ class MongoDialectSpec implements Spec {
     );
     expect(counting({ name: { $regex: '^a' } })).toEqual(counted(textual('$name', { regex: lit('^a') })));
     expect(counting({ $not: [{ code: 'a' }], $nor: [{ code: 'b' }, { code: 'c' }] })).toEqual(
-      counted({
-        $and: [
-          { $not: [{ $and: [{ $eq: ['$code', lit('a')] }] }] },
-          { $not: [{ $or: [{ $eq: ['$code', lit('b')] }, { $eq: ['$code', lit('c')] }] }] },
-        ],
-      }),
+      counted({ $not: [{ $or: ['a', 'b', 'c'].map((code) => ({ $eq: ['$code', lit(code)] })) }] }),
     );
     // A key holds an `ObjectId` on the document, so its hex spelling is converted as a query's is.
     const taxId = '65f0c0ffee0000000000abcd';
@@ -1608,7 +1606,7 @@ class MongoDialectSpec implements Spec {
     ).toThrow("aggregate $where operator '$text' is not supported on MongoDB");
     expect(() =>
       this.dialect.buildAggregateStages(Item, { $select: { n: { $count: '*', $where: { $or: [sql`1 = 1`] } } } }),
-    ).toThrow('sql() in an aggregate $where is not supported on MongoDB');
+    ).toThrow('sql() in $where is not supported on MongoDB');
     expect(() =>
       this.dialect.buildAggregateStages(MeasureUnit, { $group: { units: { category: { unitCount: true } } } }),
     ).toThrow("cannot $group by 'category.unitCount' on MongoDB: a joined row's relation aggregate is not read");

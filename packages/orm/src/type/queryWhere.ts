@@ -13,6 +13,7 @@ import type {
   AtLeastOne,
   ExpandScalar,
   HoldsArray,
+  IsJson,
   MergedMembers,
   QueryComparableScalar,
   Scalar,
@@ -378,7 +379,7 @@ type IsUntypedColumn<T> = [Scalar] extends [NonNullable<T>] ? true : false;
  * an array field, where it would be ambiguous), or an operator map.
  */
 export type QueryWhereFieldValue<T, Sql = QuerySql> =
-  | T
+  | (IsJson<NonNullable<T>> extends true ? Extract<T, Scalar | null | undefined> : T)
   | (undefined extends T ? null : never)
   | (HoldsArray<T> extends true ? never : readonly T[])
   | QueryWhereFieldOperators<T, Sql>

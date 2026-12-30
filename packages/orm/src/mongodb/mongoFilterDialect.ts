@@ -10,7 +10,7 @@ import {
 } from '../dialect/aliases.js';
 import { assertSoleId, getMeta, relationOf } from '../entity/index.js';
 import { findField } from '../entity/metadata/lookup.js';
-import { assertNonNegativeInteger, isJsonObject, parseRelationSize } from '../query/clauses.js';
+import { assertNonNegativeInteger, parseRelationSize } from '../query/clauses.js';
 import { GROUP_OPS } from '../query/operators.js';
 import { type QueryJoin, resolveQueryJoins } from '../query/queryJoins.js';
 import { holdsForeignKey, parentJoins, targetJoins } from '../query/relationQuery.js';
@@ -35,9 +35,17 @@ import type {
   AbstractType,
 } from '../type/index.js';
 import { QuerySql } from '../type/querySql.js';
-import { subqueryAggregateOf, AGGREGATE_OPS, hasKeys, isOperatorObject, isRecord, namedKeys } from '../util/index.js';
+import { subqueryAggregateOf, AGGREGATE_OPS, hasKeys, isPlainObject, isRecord, namedKeys } from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
-import { rawRefusal, assertNoRaw, compareCount, isNullExpr, MongoConditionDialect } from './mongoConditionDialect.js';
+import {
+  rawRefusal,
+  assertNoRaw,
+  compareCount,
+  isNullExpr,
+  MongoConditionDialect,
+  allOf,
+  everyOperator,
+} from './mongoConditionDialect.js';
 import {
   type MongoRows,
   type MongoAggregationPipelineEntry,
@@ -56,38 +64,16 @@ type LookupKeys = { readonly localField: string; readonly foreignField: string }
 /** The page an existence reads: one row answers it. */
 const EXISTENCE_PAGE: RelationAggregatePage = { $limit: 1 };
 
-/** Whether a field's condition compares it with SQL anywhere, a ref most often: in a list or under an operator. */
+/** Whether a condition compares a field with SQL anywhere, a ref most often. */
 function holdsSql(value: unknown): boolean {
-  if (value instanceof QuerySql) {
-    return true;
-  }
-  if (Array.isArray(value)) {
-    return value.some((element) => element instanceof QuerySql);
-  }
-  return (isOperatorObject(value) || isJsonObject(value)) && Object.values(value).some(holdsSql);
+  return Array.isArray(value)
+    ? value.some(holdsSql)
+    : value instanceof QuerySql || (isPlainObject(value) && Object.values(value).some(holdsSql));
 }
 
-/**
- * A field's condition split into what only an expression states, a comparison with SQL (a ref most often) or a
- * bounded `$size`, where MongoDB's own takes a number alone, and the rest, which a query operator matches on the
- * field's index; a value that is SQL is all the first.
- */
-function splitExpressed(val: unknown): { readonly expressed?: unknown; readonly rest?: unknown } {
-  if (!isOperatorObject(val)) {
-    return holdsSql(val) ? { expressed: val } : { rest: val };
-  }
-  const expressed: [string, unknown][] = [];
-  const rest: [string, unknown][] = [];
-  for (const [op, operand] of Object.entries(val)) {
-    (holdsSql(operand) || (op === '$size' && isRecord(operand)) ? expressed : rest).push([op, operand]);
-  }
-  if (!expressed.length) {
-    return { rest: val };
-  }
-  return {
-    expressed: Object.fromEntries(expressed),
-    rest: rest.length ? Object.fromEntries(rest) : undefined,
-  };
+/** Whether only an expression states `operator`: a comparison with SQL, or a `$size` in bounds, where MongoDB's own takes a number. */
+function needsExpression(operator: Record<string, unknown>): boolean {
+  return holdsSql(operator) || isRecord(operator['$size']);
 }
 
 /** One value an ordering reads: `none` is what it counts as on a row whose joined one is missing, `null` unless given. */
@@ -245,18 +231,47 @@ export abstract class MongoFilterDialect extends MongoConditionDialect {
         }
         this.appendAggregateField(meta, rawKey, lookup);
       }
-      const { expressed, rest } = splitExpressed(this.compared(meta, rawKey, rawVal));
+      const condition = this.compared(meta, rawKey, rawVal);
       const key = this.pathOf(meta, rawKey);
-      if (expressed !== undefined) {
-        andExpr(filter, this.fieldExpression(`$${key}`, expressed, this.operandOf(meta, '$where')));
+      if (!holdsSql(condition) && !isPlainObject(condition) && !Array.isArray(condition)) {
+        filter[key] = condition;
+        continue;
       }
-      if (isOperatorObject(rest)) {
-        filter[key] = this.transformOperators(rest);
-      } else if (expressed === undefined) {
-        filter[key] = Array.isArray(rest) ? { $in: rest } : rest;
+      const operators = this.nativeOperators(condition);
+      const native = everyOperator(operators.filter((operator) => !needsExpression(operator)));
+      if (hasKeys(native)) {
+        filter[key] = native;
+      }
+      for (const operator of operators.filter(needsExpression)) {
+        andExpr(filter, this.conditionExpression(`$${key}`, operator, this.operandOf(meta)));
       }
     }
     return filter as Filter<E>;
+  }
+
+  /**
+   * `filter` as an expression matching the same documents, for where no `$match` can sit: a `$group`'s `$cond`. Made of
+   * what {@link renderFilter} writes, so a condition means there what it means in a filter.
+   */
+  protected filterExpression(filter: Record<string, unknown>): unknown {
+    const each = (filters: unknown) => (filters as Record<string, unknown>[]).map((it) => this.filterExpression(it));
+    return allOf(
+      Object.entries(filter).map(([key, value]) => {
+        switch (key) {
+          case '$and':
+          case '$or':
+            return { [key]: each(value) };
+          case '$nor':
+            return { $not: [{ $or: each(value) }] };
+          case '$expr':
+            return value;
+          case '$text':
+            throw new UqlUsageError("aggregate $where operator '$text' is not supported on MongoDB");
+          default:
+            return this.conditionExpression(`$${key}`, value);
+        }
+      }),
+    );
   }
 
   /**
@@ -276,7 +291,7 @@ export abstract class MongoFilterDialect extends MongoConditionDialect {
         assertNoRaw(clause, '$where');
         return this.renderFilter(entity, clause, lookup);
       })
-      .filter((part) => Object.keys(part).length > 0);
+      .filter(hasKeys);
 
     if (!parts.length) {
       return;

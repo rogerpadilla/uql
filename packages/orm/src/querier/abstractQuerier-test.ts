@@ -26,6 +26,7 @@ import {
   InviteCard,
   hostileCalls,
   LockedNote,
+  Stamped,
   StagedNote,
   MemberProject,
   ProjectMember,
@@ -933,6 +934,31 @@ export abstract class AbstractQuerierIt<
     expect(await matching({ $gte: 'az', $between: ['aa', 'zz'] })).toEqual(['az', 'bz']);
     expect(await matching({ $not: { $startsWith: 'a', $endsWith: 'z' }, $isNotNull: true })).toEqual(['ab', 'bz']);
     expect(await matching({ $startsWith: 'a', $endsWith: 'z', $not: { $eq: 'az' } })).toEqual([]);
+  }
+
+  /** A JSON column takes no object to match whole: engines store one otherwise, so it is filtered by its paths. */
+  async shouldRefuseAJsonObjectAsACondition() {
+    await this.querier.insertOne(Company, { name: 'a', kind: { public: 1 } });
+    // @ts-expect-error a condition names operators, not the keys of a document
+    const whole: QueryWhere<Company> = { kind: { public: 1 } };
+
+    await expect(this.querier.findMany(Company, { $where: whole })).rejects.toThrow("{ 'column.public': value }");
+    expect(await this.querier.count(Company, { $where: { 'kind.public': 1 } })).toBe(1);
+  }
+
+  /** An empty map asks nothing of its field, nor does the negation of one, alone or beside an operator that does. */
+  async shouldAskNothingByAnEmptyCondition() {
+    await this.querier.insertMany(Parcel, [{ content: 'a' }, { content: 'b' }]);
+
+    expect(await this.parcelContents({ content: {} })).toEqual(['a', 'b']);
+    expect(await this.parcelContents({ content: { $not: {} } })).toEqual(['a', 'b']);
+    expect(await this.parcelContents({ content: { $not: { $not: {} } } })).toEqual(['a', 'b']);
+    expect(await this.parcelContents({ content: { $ne: 'a', $not: {} } })).toEqual(['b']);
+    const groups = { $group: { content: true }, $select: { n: { $count: '*' } }, $sort: { content: 1 } } as const;
+    expect(await this.querier.aggregate(Parcel, { ...groups, $having: { n: {} } })).toEqual([
+      { content: 'a', n: 1 },
+      { content: 'b', n: 1 },
+    ]);
   }
 
   /** A group holding no condition is none, in an aggregate's own `$where` as in the query's. */
@@ -4873,6 +4899,16 @@ export abstract class AbstractQuerierIt<
         { returning: { title: true, version: true } },
       ),
     ).toEqual({ title: 'second', version: 1 });
+  }
+
+  /** `returning` is the row as its statement wrote it, before what an after hook then does to it. */
+  async shouldReturnARowAsItsStatementWroteIt() {
+    const returning = { mark: true } as const;
+
+    expect(await this.querier.insertOne(Stamped, { id: 'a', mark: 'written' }, { returning })).toEqual({
+      mark: 'written',
+    });
+    expect((await this.querier.findOneById(Stamped, 'a'))?.mark).toBe('stamped');
   }
 
   /** Every row a write reports lines up with one it wrote, those a policy hides from then on included. */

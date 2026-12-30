@@ -29,7 +29,8 @@ import {
 import { getKeys, sql } from '../../util/index.js';
 import { UqlUsageError } from '../../util/uqlError.js';
 import { AfterLoad, BeforeInsert, Computed, Entity, f, Field, ManyToMany, ManyToOne, OneToMany } from '../index.js';
-import { assertSoleId, defineEntity, getEntities, getMeta, idOf, keyOf } from './definition.js';
+import { defineEntity, getEntities, getMeta, keyOf } from './definition.js';
+import { assertSoleId, idOf } from './key.js';
 import { fieldOf, relationOf } from './lookup.js';
 
 it('should name an entity that declares no primary key', () => {

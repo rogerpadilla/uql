@@ -1,6 +1,7 @@
 import { fieldOf, getMeta, relationOf } from '../entity/index.js';
-import { valueFieldOf, fieldCodecOf, aggregatedFieldOf } from '../entity/metadata/definition.js';
+import { fieldCodecOf, aggregatedFieldOf } from '../entity/metadata/codec.js';
 import { queriedView } from '../entity/metadata/lookup.js';
+import { valueFieldOf } from '../entity/metadata/relations.js';
 import { type ParsedGroupEntry, parseGroupMap, throwUnknownAggregateColumn } from '../query/aggregate.js';
 import {
   isSelectList,
@@ -1183,17 +1184,15 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
     codecs: ReadonlyMap<string, FieldCodec>,
   ): void {
     assertNoUndefined(having, '$having');
-    const entries = Object.entries(having);
-    if (!entries.length) return;
-
-    ctx.append(' HAVING ');
-    entries.forEach(([alias, condition], index) => {
-      if (index > 0) ctx.append(' AND ');
+    const conditions = Object.entries(having).map(([alias, condition]) => {
       // A HAVING may only name a column the statement emits. Falling back to the bare key produced
       // `HAVING "status" = ?` over an ungrouped column, which every engine rejects.
+      const column = this.aggregateRef(emittedColumns, alias, '$having');
       const compared = mapCompared(condition, codecs.get(alias)?.to);
-      this.havingCondition(ctx, this.aggregateRef(emittedColumns, alias, '$having'), compared);
+      return this.havingCondition(ctx, column, compared);
     });
+    const held = conditions.filter(Boolean).join(' AND ');
+    ctx.append(held && ` HAVING ${held}`);
   }
 
   /**
@@ -1214,12 +1213,12 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
   }
 
   /** Every operator of one `HAVING` condition, `AND`-joined. */
-  protected havingCondition(ctx: QueryContext, expr: string, condition: unknown): void {
+  private havingCondition(ctx: QueryContext, expr: string, condition: unknown): string {
     const refusal = 'unsupported HAVING operator';
     const parts = whereOperators(condition, refusal).map(([op, value]) =>
       orRefuse(this.operatorCondition(ctx, expr, op, value), `${refusal}: ${op}`),
     );
-    ctx.append(parts.join(' AND '));
+    return parts.join(' AND ');
   }
 
   /**

@@ -2,7 +2,7 @@
 
 import type { AbstractDialect } from '../dialect/abstractDialect.js';
 import type { VectorCast } from '../dialect/vectorCast.js';
-import { valueFieldOf } from '../entity/metadata/definition.js';
+import { valueFieldOf } from '../entity/metadata/relations.js';
 import type { ColumnType, FieldMeta, FieldOptions } from '../type/entity.js';
 import { type DialectFeatures, type DialectName, QuerySql } from '../type/index.js';
 import { DATE_PRECISION } from '../util/date.js';

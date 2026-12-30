@@ -2,8 +2,9 @@ import { ObjectId } from 'mongodb';
 import { AbstractDialect } from '../dialect/abstractDialect.js';
 import { tempField } from '../dialect/aliases.js';
 import { assertSoleId, getMeta } from '../entity/index.js';
-import { fieldCodecOf, referenceKeys } from '../entity/metadata/definition.js';
+import { fieldCodecOf } from '../entity/metadata/codec.js';
 import { queriedView, findField, findMember } from '../entity/metadata/lookup.js';
+import { referenceKeys } from '../entity/metadata/relations.js';
 import { isJsonObject } from '../query/clauses.js';
 import {
   betweenBounds,
@@ -16,7 +17,14 @@ import {
 } from '../query/operators.js';
 import type { EntityMeta, QueryWhereFieldOp } from '../type/index.js';
 import { ColumnRef, QuerySql, REF_ENTITY, REF_KEY } from '../type/querySql.js';
-import { subqueryAggregateOf, entityName, jsonPathKeys, isPlainObject, isOperatorObject } from '../util/index.js';
+import {
+  subqueryAggregateOf,
+  entityName,
+  hasKeys,
+  jsonPathKeys,
+  isPlainObject,
+  isOperatorObject,
+} from '../util/index.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import type { FieldCodec } from '../util/valueCodec.js';
 import { decodeBigIntsIn } from '../util/wideNumber.js';
@@ -26,7 +34,7 @@ import { ID_KEY } from './mongoPipeline.js';
 const HEX_24 = /^[0-9a-f]{24}$/i;
 
 /** Where a statement can carry a `sql()`, as its refusal names it. */
-type RawPlace = '$select' | '$where' | 'an aggregate $where' | 'a write';
+type RawPlace = '$select' | '$where' | 'a write';
 
 /** `sql()` renders SQL, which MongoDB has no equivalent of: refused rather than emitted as `{}`. */
 export function rawRefusal(place: RawPlace): UqlUsageError {
@@ -56,7 +64,7 @@ export function allOf<T>(terms: T[]): T | { $and: T[] } {
  * `terms`, each some operators on one field, as one map holding them all. A key two of them spell, the `$regex` of a
  * `$startsWith` and an `$endsWith`, is held once here and the rest under a double `$not`, the one `AND` a field takes.
  */
-function everyOperator(terms: readonly Record<string, unknown>[]): Record<string, unknown> {
+export function everyOperator(terms: readonly Record<string, unknown>[]): Record<string, unknown> {
   const held: Record<string, unknown> = {};
   const rest = terms.filter((term) => {
     const clashes = Object.keys(term).some((key) => Object.hasOwn(held, key));
@@ -116,14 +124,6 @@ function sameType(ref: string, operand: unknown, other: unknown): Record<string,
 function regexMatch(ref: string, regex: string, insensitive = false): Record<string, unknown> {
   const match = { $regexMatch: { input: ref, regex: literal(regex), ...(insensitive && { options: 'i' }) } };
   return { $cond: [{ $eq: [{ $type: ref }, 'string'] }, match, false] };
-}
-
-/** Atlas filters only before it ranks, by fields its index holds, never by a distance. */
-function nearRefusal(): UqlUsageError {
-  return new UqlUsageError(
-    '$near is not supported on MongoDB: Atlas cannot filter by distance. ' +
-      "Project the distance with $sort's $project and filter on it instead.",
-  );
 }
 
 /** Whether `ref` is null or missing: an expression compares a missing field as neither. */
@@ -213,31 +213,52 @@ export abstract class MongoConditionDialect extends AbstractDialect {
     return holdsWireId(this.pathOf(meta, key), key, referenceKeys(meta));
   }
 
-  /** A field's operators as MongoDB's, every one held, refusing as `refusal` a key that is none. */
-  protected transformOperators(ops: unknown, refusal = 'unknown operator'): Record<string, unknown> {
-    return everyOperator(whereOperators(ops, refusal).map(([op, val]) => this.nativeOperator(op, val, refusal)));
+  /**
+   * The filter holding the field at `path` to `condition`: to a value itself, else to its operators as MongoDB's, and
+   * to nothing where it asks nothing. A key that is no operator is refused as `refusal`.
+   */
+  protected fieldFilter(path: string, condition: unknown, refusal?: string): Record<string, unknown> {
+    if (!Array.isArray(condition) && !isPlainObject(condition)) {
+      return { [path]: condition };
+    }
+    const native = everyOperator(this.nativeOperators(condition, refusal));
+    return hasKeys(native) ? { [path]: native } : {};
   }
 
-  /** One operator as the MongoDB operators spelling it, most of them its own. */
+  /** Each operator of `condition` as MongoDB's. */
+  protected nativeOperators(condition: unknown, refusal = 'unknown operator'): Record<string, unknown>[] {
+    return whereOperators(condition, refusal).map(([op, val]) => this.nativeOperator(op, val, refusal));
+  }
+
+  /** One operator as the MongoDB operators spelling it, most of them its own: none for a `$not` of nothing. */
   private nativeOperator(op: QueryWhereFieldOp, val: unknown, refusal: string): Record<string, unknown> {
     // The `$like` family, as the regex matching what its `LIKE` pattern matches on SQL.
     const like = LIKE_OPS.get(op);
     if (like) {
+      assertNoRaw(val, '$where');
       return { $regex: likeRegex(like.pattern(String(val))), ...(like.insensitive && { $options: 'i' }) };
     }
     switch (op) {
-      // Its value is itself a condition, so the operators inside it need the same mapping.
+      case '$regex':
+        assertNoRaw(val, '$where');
+        return { $regex: val };
+      case '$in':
+      case '$nin':
+        return { [op]: inOperands(op, val) };
       case '$elemMatch':
-        return { $elemMatch: this.held(val) };
+        return this.elementHolding(val);
       // A value or a list as the operator it means, which native `$not` refuses, and a uql-only operator mapped.
-      case '$not':
-        return { $not: this.transformOperators(val, refusal) };
+      case '$not': {
+        const negated = everyOperator(this.nativeOperators(val, refusal));
+        return hasKeys(negated) ? { $not: negated } : {};
+      }
       // An object or an array is matched by what it holds, as the SQL engines read it, where native `$all`
       // compares the whole element. MongoDB takes `$elemMatch` there only when every value is one.
-      case '$all':
-        return Array.isArray(val) && val.some((value) => Array.isArray(value) || isPlainObject(value))
-          ? { $all: this.allHolding(val) }
-          : { $all: val };
+      case '$all': {
+        const values = inOperands(op, val);
+        const nested = values.some((value) => Array.isArray(value) || isPlainObject(value));
+        return { $all: nested ? values.map((value) => this.elementHolding(value)) : values };
+      }
       case '$between': {
         const [min, max] = betweenBounds(val);
         return { $gte: min, $lte: max };
@@ -247,119 +268,99 @@ export abstract class MongoConditionDialect extends AbstractDialect {
       case '$isNotNull':
         return { [val ? '$ne' : '$eq']: null };
       case '$near':
-        throw nearRefusal();
+        // Atlas filters only before it ranks, by fields its index holds, never by a distance.
+        throw new UqlUsageError(
+          '$near is not supported on MongoDB: Atlas cannot filter by distance. ' +
+            "Project the distance with $sort's $project and filter on it instead.",
+        );
       default:
         return { [op]: val };
     }
   }
 
   /**
-   * What a value holding `value` matches, as the SQL engines read it: an operator map tests it, an array
-   * holds each element by `$all`, an object each key by {@link containment}, and a scalar is equal.
+   * An element holding `value`, as the SQL engines read it: an operator map tests it, an array holds each of its values
+   * alike, an object each key by {@link containment}, and a scalar is equal.
    */
-  private held(value: unknown): unknown {
+  private elementHolding(value: unknown): Record<string, unknown> {
     if (Array.isArray(value)) {
-      return this.transformOperators({ $all: value });
+      return { $elemMatch: { $all: value.map((it) => this.elementHolding(it)) } };
     }
-    if (!isPlainObject(value)) {
-      return value;
-    }
-    return isOperatorObject(value) ? this.transformOperators(value) : this.containment(value);
+    return { $elemMatch: isJsonObject(value) ? this.containment(value) : everyOperator(this.nativeOperators(value)) };
   }
 
-  /**
-   * `$all` as one `$elemMatch` per value, since native `$all` never looks into an element that is an array:
-   * an array element holds each of its values alike, an object or operator map as {@link held} reads it.
-   */
-  private allHolding(values: readonly unknown[]): Record<string, unknown>[] {
-    return values.map((value) => {
-      if (Array.isArray(value)) {
-        return { $elemMatch: { $all: this.allHolding(value) } };
-      }
-      return { $elemMatch: isPlainObject(value) ? this.held(value) : { $eq: value } };
-    });
-  }
-
-  /** An object's keys as {@link held} reads each, a nested object's by its dotted path rather than whole. */
+  /** An object's keys as the conditions on each, a list held by `$all`, a nested object's by its dotted path rather than whole. */
   private containment(object: Record<string, unknown>, prefix = ''): Record<string, unknown> {
     return Object.fromEntries(
       Object.entries(object).flatMap(([key, value]) => {
         const path = prefix ? `${prefix}.${key}` : key;
-        return isJsonObject(value) ? Object.entries(this.containment(value, path)) : [[path, this.held(value)]];
+        const held = Array.isArray(value) ? { $all: value } : value;
+        return Object.entries(isJsonObject(held) ? this.containment(held, path) : this.fieldFilter(path, held));
       }),
     );
   }
 
   /**
-   * One field's condition as an expression, read as {@link transformOperators} reads it in a query: a value
-   * it equals, a list it is in, or operators. `read` reads what the field is compared with.
+   * What {@link fieldFilter} states of the field at `ref`, as an expression matching the same values. `read` reads
+   * what the field is compared with.
    */
-  protected fieldExpression(ref: string, val: unknown, read: (value: unknown) => unknown = literal): unknown {
+  protected conditionExpression(ref: string, native: unknown, read: (value: unknown) => unknown = literal): unknown {
     const equals = (value: unknown) => (value === null ? isNullExpr(ref) : { $eq: [ref, read(value)] });
-    const within = (op: string, values: unknown) => ({
-      $in: [{ $ifNull: [ref, null] }, inOperands(op, values).map(read)],
-    });
-    const ordered = (op: string, value: unknown) => {
-      const other = read(value);
-      return { $and: [sameType(ref, value, other), { [op]: [ref, other] }] };
-    };
-    if (!isOperatorObject(val)) {
-      return Array.isArray(val) ? within('$in', val) : equals(val);
+    if (!isOperatorObject(native)) {
+      return equals(native);
     }
-    const terms = Object.entries(val).map(([op, operand]): unknown => {
-      const like = LIKE_OPS.get(op);
-      if (like) {
-        return regexMatch(ref, likeRegex(like.pattern(String(operand))), like.insensitive);
-      }
+    const { $options, ...operators } = native;
+    const terms = Object.entries(operators).map(([op, operand]): unknown => {
       switch (op) {
         case '$eq':
           return equals(operand);
         case '$ne':
           return { $not: [equals(operand)] };
         case '$not':
-          return { $not: [this.fieldExpression(ref, operand, read)] };
-        case '$gt':
-        case '$gte':
-        case '$lt':
-        case '$lte':
-          return ordered(op, operand);
-        case '$between': {
-          const [min, max] = betweenBounds(operand);
-          return { $and: [ordered('$gte', min), ordered('$lte', max)] };
-        }
+          return { $not: [this.conditionExpression(ref, operand, read)] };
         case '$in':
-          return within(op, operand);
+          return { $in: [{ $ifNull: [ref, null] }, inOperands(op, operand).map(read)] };
         case '$nin':
-          return { $not: [within(op, operand)] };
-        case '$isNull':
-        case '$isNotNull':
-          return (op === '$isNull') === Boolean(operand) ? equals(null) : { $not: [equals(null)] };
+          return { $not: [this.conditionExpression(ref, { $in: operand }, read)] };
         case '$regex':
-          assertNoRaw(operand, '$where');
-          return regexMatch(ref, String(operand));
+          return regexMatch(ref, String(operand), $options === 'i');
         case '$size':
           return arraySize(ref, operand);
         case '$all':
-          return this.allHeld(ref, inOperands(op, operand), read);
+          return allOf(
+            inOperands(op, operand).map((value) =>
+              // A scalar by `$in`, which stops at the first match where testing each element would map them all.
+              isOperatorObject(value)
+                ? this.conditionExpression(ref, value, read)
+                : { $cond: [{ $isArray: ref }, { $in: [read(value), ref] }, false] },
+            ),
+          );
         case '$elemMatch':
-          return this.allHeld(ref, [operand], read);
-        case '$near':
-          throw nearRefusal();
-        default:
-          throw new UqlUsageError(`unknown operator: ${op}`);
+          return anyElement(ref, this.elementExpression(operand, read));
+        default: {
+          const other = read(operand);
+          return { $and: [sameType(ref, operand, other), { [op]: [ref, other] }] };
+        }
       }
     });
     return allOf(terms);
+  }
+
+  /** An `$elemMatch`'s operand read of the element `$$this`: its operators, or a condition on each of its paths. */
+  private elementExpression(element: unknown, read: (value: unknown) => unknown): unknown {
+    return isJsonObject(element)
+      ? allOf(Object.entries(element).map(([path, held]) => this.conditionExpression(`$$this.${path}`, held, read)))
+      : this.conditionExpression('$$this', element, read);
   }
 
   /**
    * How what a field of `meta` is compared with reads in an expression, the one reader of it on every path: a ref
    * as the field it names, of the same document; any other SQL refused; a value as itself, a key's in its wire form.
    */
-  protected operandOf<E>(meta: EntityMeta<E>, place: RawPlace): (value: unknown) => unknown {
+  protected operandOf<E>(meta: EntityMeta<E>): (value: unknown) => unknown {
     return (value) => {
       if (!(value instanceof ColumnRef)) {
-        assertNoRaw(value, place);
+        assertNoRaw(value, '$where');
         return literal(value);
       }
       const owner = value[REF_ENTITY];
@@ -381,33 +382,5 @@ export abstract class MongoConditionDialect extends AbstractDialect {
   protected comparedAs(isKey: boolean, codec: FieldCodec | undefined, condition: unknown): unknown {
     const stored = mapCompared(condition, codec?.to);
     return isKey ? mapCompared(stored, (value) => this.toWireId(value)) : stored;
-  }
-
-  /**
-   * What `ref` satisfies to hold `value`, as {@link held} reads it in a query: an array each of its
-   * elements, an object each of its keys as a path, anything else as a field condition.
-   */
-  private heldExpression(ref: string, value: unknown, read: (value: unknown) => unknown): unknown {
-    if (Array.isArray(value)) {
-      return this.allHeld(ref, value, read);
-    }
-    if (isJsonObject(value)) {
-      return allOf(Object.entries(value).map(([key, item]) => this.heldExpression(`${ref}.${key}`, item, read)));
-    }
-    return this.fieldExpression(ref, value, read);
-  }
-
-  /**
-   * `$all`, as {@link allHolding} reads it: the array at `ref` has an element holding each value, a scalar
-   * by `$in`, which stops at the first match where testing each element would map them all.
-   */
-  private allHeld(ref: string, values: readonly unknown[], read: (value: unknown) => unknown): unknown {
-    return allOf(
-      values.map((value) =>
-        isPlainObject(value) || Array.isArray(value)
-          ? anyElement(ref, this.heldExpression('$$this', value, read))
-          : { $cond: [{ $isArray: ref }, { $in: [read(value), ref] }, false] },
-      ),
-    );
   }
 }

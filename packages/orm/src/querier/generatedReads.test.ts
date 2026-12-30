@@ -145,6 +145,25 @@ function suite(pool: () => UniversalQuerier) {
     await seed(pool());
   }, provisioningTimeout);
 
+  it(
+    'should hold a condition alike in a read and in an aggregate',
+    async () => {
+      const matched: Read = async (querier, query) =>
+        (await querier.findMany(GenBook, { $select: { id: true }, $where: query })).map((book) => book.id).sort();
+      const tallied: Read = async (querier, $where) => {
+        const $select = { n: { $count: '*', $where } } as const;
+        const books = await querier.aggregate(GenBook, { $group: { id: true }, $select });
+        return books.flatMap((book) => (book.n ? [book.id] : [])).sort();
+      };
+      const conditions = queriesOf((generate) => generate.condition());
+      // A refusal is told apart by where it came from, so two are no agreement.
+      const answers = (where: string, read: Read) => async (query: object) =>
+        (await answerOf(read, pool(), query)).replace(/^refused/, `refused in ${where}`);
+      expect(await differences(conditions, answers('a read', matched), answers('an aggregate', tallied))).toEqual([]);
+    },
+    provisioningTimeout,
+  );
+
   it.each(KINDS)(
     'should answer %s as SQLite does',
     async (_kind, next, read) => {
@@ -159,6 +178,13 @@ function suite(pool: () => UniversalQuerier) {
 describe('generated reads on SQLite', () => {
   const pool = syncedPool(() => new NodeSqliteQuerierPool(':memory:'), ENTITIES);
   beforeAll(() => seed(pool()));
+
+  it('should answer every condition', async () => {
+    const read: Read = (querier, query) => querier.findMany(GenBook, { $where: query });
+    const conditions = queriesOf((generate) => generate.condition());
+    const answers = await Promise.all(conditions.map((query) => answerOf(read, pool(), query)));
+    expect(answers.filter((answer) => answer.startsWith('refused'))).toEqual([]);
+  });
 
   it.each(KINDS)('should answer every one of the %s', async (_kind, next, read) => {
     const queries = queriesOf(next);
