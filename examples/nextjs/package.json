@@ -15,8 +15,8 @@
     "uql-orm": "workspace:*"
   },
   "devDependencies": {
-    "@babel/plugin-proposal-decorators": "^7.29.17",
-    "@babel/preset-typescript": "^7.29.17",
+    "@babel/plugin-proposal-decorators": "^8.1.7",
+    "@babel/preset-typescript": "^8.1.8",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "tsx": "^4.23.16",
