@@ -15,7 +15,7 @@ import { type FixtureSize, writeConsumerProject } from './typeFixture.js';
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 const calls = Number(process.argv[2] ?? 200);
 const version = process.argv[3];
-const built = resolve(root, 'packages/orm/dist/index.d.ts');
+const built = resolve(root, 'orm/dist/index.d.ts');
 
 if (!(await Bun.file(built).exists())) {
   throw new Error(`no declarations at ${built} - run 'bun run build' first.`);

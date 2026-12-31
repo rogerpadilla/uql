@@ -22,6 +22,16 @@
         "vitest": "^5.1.2",
       },
     },
+    "codemod": {
+      "name": "uql-codemod",
+      "version": "0.58.1",
+      "bin": {
+        "uql-codemod": "./dist/bin.js",
+      },
+      "dependencies": {
+        "typescript": "^6.0.3",
+      },
+    },
     "examples/bun": {
       "name": "uql-example-bun",
       "dependencies": {
@@ -74,17 +84,7 @@
         "typescript": "^7.1.2",
       },
     },
-    "packages/codemod": {
-      "name": "uql-codemod",
-      "version": "0.58.1",
-      "bin": {
-        "uql-codemod": "./dist/bin.js",
-      },
-      "dependencies": {
-        "typescript": "^6.0.3",
-      },
-    },
-    "packages/orm": {
+    "orm": {
       "name": "uql-orm",
       "version": "1.4.0",
       "bin": {
@@ -1852,7 +1852,7 @@
 
     "update-browserslist-db": ["update-browserslist-db@1.4.1", "", { "dependencies": { "escalade": "^3.2.0", "picocolors": "^1.1.1" }, "peerDependencies": { "browserslist": ">= 4.21.0" }, "bin": { "update-browserslist-db": "cli.js" } }, "sha512-6wmRjs6dnDMdO/Lez70VsBVHFnnKnhH2klppmVds65i3Pf4U93jaxLp789FgG0lJcAdED7bvxPSK5HFDvbMlzQ=="],
 
-    "uql-codemod": ["uql-codemod@workspace:packages/codemod"],
+    "uql-codemod": ["uql-codemod@workspace:codemod"],
 
     "uql-example-bun": ["uql-example-bun@workspace:examples/bun"],
 
@@ -1862,7 +1862,7 @@
 
     "uql-example-node": ["uql-example-node@workspace:examples/node"],
 
-    "uql-orm": ["uql-orm@workspace:packages/orm"],
+    "uql-orm": ["uql-orm@workspace:orm"],
 
     "util-deprecate": ["util-deprecate@1.0.2", "", {}, "sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw=="],
 

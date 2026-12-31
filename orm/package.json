@@ -43,7 +43,7 @@
     "README.md"
   ],
   "scripts": {
-    "prepack": "bun run build && cp ../../README.md . && mkdir -p skills && cp -R ../../.agents/skills/uql-orm skills",
+    "prepack": "bun run build && cp ../README.md . && mkdir -p skills && cp -R ../.agents/skills/uql-orm skills",
     "postpack": "rm -r README.md skills && npm pkg delete gitHead",
     "build": "bun run clean && tsc -b tsconfig.build.json && bun run verify-dist.ts",
     "start": "tsc --watch",
@@ -148,7 +148,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rogerpadilla/uql.git",
-    "directory": "packages/orm"
+    "directory": "orm"
   },
   "bugs": {
     "url": "https://github.com/rogerpadilla/uql/issues"

@@ -15,7 +15,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFi
 import { builtinModules } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { ONE_OF_EACH, writeConsumerProject } from '../../scripts/typeFixture.js';
+import { ONE_OF_EACH, writeConsumerProject } from '../scripts/typeFixture.js';
 
 const pkgDir = import.meta.dirname;
 const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
@@ -413,7 +413,7 @@ function typeCheck(checkDir: string, flags: readonly string[] = []): Diagnostic[
 function tscOutput(checkDir: string, flags: readonly string[]): string {
   try {
     // `cwd` pins what the reported paths are relative to, which is how they are matched against `dist`.
-    execFileSync(join(pkgDir, '../../node_modules/.bin/tsc'), ['-p', checkDir, ...flags], {
+    execFileSync(join(pkgDir, '../node_modules/.bin/tsc'), ['-p', checkDir, ...flags], {
       encoding: 'utf8',
       cwd: checkDir,
     });

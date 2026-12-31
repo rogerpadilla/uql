@@ -3,7 +3,7 @@
  * does, then `definitions` decorated and `defined` entities from `defineEntity` declaring the same indexes, each read once,
  * `wide` decorated pairs whose every column names its SQL type and whose relation is checked against each field, and
  * `views`, an aggregate, a materialized and a find view over an entity, each used once.
- * The caller makes `uql-orm` resolve. Shared by `type-perf.ts`, `type-floor.ts` and `packages/orm/verify-dist.ts`.
+ * The caller makes `uql-orm` resolve. Shared by `type-perf.ts`, `type-floor.ts` and `orm/verify-dist.ts`.
  */
 
 import { writeFileSync } from 'node:fs';

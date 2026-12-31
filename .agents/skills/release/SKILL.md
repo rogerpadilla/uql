@@ -23,7 +23,8 @@ disable-model-invocation: true
 ## Gotchas
 
 - Run the two release commands apart: `release.patch` chains them, but `lerna version`'s prompt hangs a non-interactive shell, and a script's arguments reach only its last command.
-- A release touching only root files (the `uql-orm` skill, `README.md`) gets "No changed packages to version": lerna watches `packages/` alone. Once `check` has passed, run `bunx lerna version patch --yes --force-publish=uql-orm`.
+- A release touching only root files (the `uql-orm` skill, `README.md`) gets "No changed packages to version": lerna watches `orm/` and `codemod/` alone. Once `check` has passed, run `bunx lerna version patch --yes --force-publish=uql-orm`.
+- The first release after 1.4.0 sees all of `codemod/` as changed, since it moved out of `packages/`: unless it really changed, pass `--ignore-changes 'codemod/**'`, then drop this line.
 - After the tag, never bump again: fix what failed and rerun that step alone (`release.finish`, `release.github`, `gh run rerun <id>`).
 - Never publish from a machine, `lerna publish` included; the packages refuse tokens.
 - The codemod gets no GitHub Release, so its bumps notify nobody who never installed it.

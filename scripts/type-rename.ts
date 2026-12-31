@@ -122,7 +122,7 @@ send({ method: 'initialized', params: {} });
 const failures: string[] = [];
 const renamedMembers: string[] = [];
 for (const file of FIXTURES) {
-  const fixture = resolve(root, 'packages/orm/src/type', file);
+  const fixture = resolve(root, 'orm/src/type', file);
   const uri = pathToFileURL(fixture).href;
   const source = readFileSync(fixture, 'utf8');
   const lines = source.split('\n');

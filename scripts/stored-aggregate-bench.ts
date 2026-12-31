@@ -2,10 +2,10 @@
 // schema storing a count and a sum, one reading them as subqueries, the same writes through uql against each. On the
 // engines `docker-compose.yml` serves, in a database of its own. See architecture/stored-aggregates.md.
 // Run: bun scripts/stored-aggregate-bench.ts [engine] [rowsPerWriter] [repeats], engine a name `sqlPools` lists.
-import { Computed, Entity, f, Field, OneToMany } from '../packages/orm/src/entity/index.js';
-import { sqlPools, syncAfresh } from '../packages/orm/src/test/sqlPools.js';
-import type { SqlQuerier, SqlQuerierPool } from '../packages/orm/src/type/index.js';
-import { refs, sql } from '../packages/orm/src/util/sql.js';
+import { Computed, Entity, f, Field, OneToMany } from '../orm/src/entity/index.js';
+import { sqlPools, syncAfresh } from '../orm/src/test/sqlPools.js';
+import type { SqlQuerier, SqlQuerierPool } from '../orm/src/type/index.js';
+import { refs, sql } from '../orm/src/util/sql.js';
 
 // The suites' own database for stored aggregates, whose tables these are not.
 const POOLS = sqlPools('test_kept', 'pglite', 'sqlite');

@@ -23,5 +23,5 @@ jobs:
       - name: Publish
         run: |
           name="${GITHUB_REF_NAME%@*}"
-          cd "packages/${name#uql-}"
+          cd "${name#uql-}"
           npm publish

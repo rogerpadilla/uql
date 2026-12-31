@@ -1,6 +1,6 @@
 # Type helpers
 
-The utility types in `packages/orm/src/type/utility.ts` that take a choice of design: why `Except` replaces `Omit`, why `IsMany` is the test for an entity property holding many values, and how `MergedMembers` reads a union.
+The utility types in `orm/src/type/utility.ts` that take a choice of design: why `Except` replaces `Omit`, why `IsMany` is the test for an entity property holding many values, and how `MergedMembers` reads a union.
 
 ## `Except` over `Omit`
 

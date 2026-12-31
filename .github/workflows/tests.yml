@@ -52,11 +52,11 @@ jobs:
         run: bun run ts.floor
       - name: Lint package manifest
         run: bunx publint --strict
-        working-directory: packages/orm
+        working-directory: orm
       # ESM-only by design, so node10 and require-from-CJS failures are expected.
       - name: Check type resolution
         run: bunx --bun @arethetypeswrong/cli --pack --ignore-rules cjs-resolves-to-esm no-resolution
-        working-directory: packages/orm
+        working-directory: orm
   # Each example runs as a user would: the CLI on its runtime, a drift check, then its server answering a
   # write and a read. They catch what unit tests cannot: a bundler or runtime calling the decorators wrong.
   examples:

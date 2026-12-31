@@ -224,7 +224,7 @@ const UQL_ORM_0_112 = {
 
 /** The repo's own config, whose paths resolve `uql-orm` to its source, so a rewritten file is checked against today's API. */
 const REPO_CONFIG = ts.getParsedCommandLineOfConfigFile(
-  fileURLToPath(new URL('../../../tsconfig.json', import.meta.url)),
+  fileURLToPath(new URL('../../tsconfig.json', import.meta.url)),
   {},
   { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
 )!;

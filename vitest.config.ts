@@ -51,9 +51,9 @@ export default defineConfig({
     // `provisioningTimeout` from `test/spec.util.ts` instead.
     testTimeout: 10_000,
     hookTimeout: 10_000,
-    include: ['packages/**/*.spec.ts', 'packages/**/*.test.ts'],
+    include: ['{orm,codemod}/**/*.spec.ts', '{orm,codemod}/**/*.test.ts'],
     // `bun:sql` and `*.bun.test.ts` run only under Bun, which measures them; see `test:bun`.
-    exclude: ['packages/orm/src/bunSql/**', 'packages/**/*.bun.test.ts'],
+    exclude: ['orm/src/bunSql/**', '{orm,codemod}/**/*.bun.test.ts'],
     server: {
       // `loadTsDefaultExport` writes generated migrations to a temp dir to prove they run on a real
       // runtime. Externalizing them keeps this run's esbuild transform out of the way, so Node's own
@@ -66,23 +66,23 @@ export default defineConfig({
       reportsDirectory: 'coverage',
       // A failing run reports too, or Coveralls shows the Bun leg's figure alone.
       reportOnFailure: true,
-      include: ['packages/*/src/**/*.ts'],
+      include: ['{orm,codemod}/src/**/*.ts'],
       exclude: [
-        'packages/orm/src/bunSql/**',
-        'packages/*/src/**/*.spec.ts',
-        'packages/*/src/**/*-spec.ts',
-        'packages/*/src/**/*.test.ts',
-        'packages/*/src/**/*-test.ts',
-        'packages/*/src/**/*.test-d.ts',
-        'packages/*/src/test/**/*.ts',
-        'packages/*/src/**/index.ts',
-        'packages/orm/src/turso/local.ts',
+        'orm/src/bunSql/**',
+        '{orm,codemod}/src/**/*.spec.ts',
+        '{orm,codemod}/src/**/*-spec.ts',
+        '{orm,codemod}/src/**/*.test.ts',
+        '{orm,codemod}/src/**/*-test.ts',
+        '{orm,codemod}/src/**/*.test-d.ts',
+        '{orm,codemod}/src/test/**/*.ts',
+        '{orm,codemod}/src/**/index.ts',
+        'orm/src/turso/local.ts',
         // Argv shims over an exported `run()`, which its own spec covers.
-        'packages/*/src/bin.ts',
-        'packages/*/src/**/*.d.ts',
-        'packages/*/src/type/**/*.ts',
-        'packages/*/src/browser/type/**/*.ts',
-        'packages/*/src/**/types.ts', // Pure type definition files
+        '{orm,codemod}/src/bin.ts',
+        '{orm,codemod}/src/**/*.d.ts',
+        '{orm,codemod}/src/type/**/*.ts',
+        '{orm,codemod}/src/browser/type/**/*.ts',
+        '{orm,codemod}/src/**/types.ts', // Pure type definition files
       ],
       // 100% of what this leg measures. Bun-only code (`bunSql/`, the `bun:sqlite` branch of `sqliteQuerierPool`)
       // runs in the bun leg, which Coveralls merges with this one; the `bun:sqlite` branch is `v8 ignore`d here so

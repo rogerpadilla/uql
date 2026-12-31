@@ -13,10 +13,10 @@ coverageDir = "coverage/bun"
 coverageSkipTestFiles = true
 # vitest's coverage excludes, so the two legs Coveralls merges measure the same source.
 coveragePathIgnorePatterns = [
-  "packages/*/src/test/**",
-  "packages/*/src/**/*-test.ts",
-  "packages/*/src/**/*-spec.ts",
-  "packages/*/src/**/index.ts",
-  "packages/*/src/**/types.ts",
-  "packages/*/src/type/**",
+  "{orm,codemod}/src/test/**",
+  "{orm,codemod}/src/**/*-test.ts",
+  "{orm,codemod}/src/**/*-spec.ts",
+  "{orm,codemod}/src/**/index.ts",
+  "{orm,codemod}/src/**/types.ts",
+  "{orm,codemod}/src/type/**",
 ]

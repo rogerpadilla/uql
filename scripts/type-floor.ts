@@ -13,7 +13,7 @@ import { ONE_OF_EACH, writeConsumerProject } from './typeFixture.js';
 const MIN_TYPESCRIPT = '5.7';
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
-const built = resolve(root, 'packages/orm/dist/index.d.ts');
+const built = resolve(root, 'orm/dist/index.d.ts');
 
 if (!(await Bun.file(built).exists())) {
   throw new Error(`no declarations at ${built} - run 'bun run build' first.`);
