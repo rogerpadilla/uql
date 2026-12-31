@@ -166,7 +166,7 @@ class PostgresIntrospectorIt extends AbstractIntrospectorIt {
   async shouldIntrospectArrayColumn() {
     const schema = await this.getTableSchema(INTROSPECT_TABLES.A);
 
-    expect(this.getColumn(schema, 'tags').type).toBe('TEXT[]');
+    expect(this.getColumn(schema, 'tags').type).toBe('text[]');
   }
 
   async shouldReadAnEnumColumnByItsTypeName() {
@@ -181,7 +181,7 @@ class PostgresIntrospectorIt extends AbstractIntrospectorIt {
       querier.run(sql.text(`CREATE TABLE ${table} (mood probe_mood)`)),
     );
 
-    expect(this.getColumn(schema, 'mood').type).toBe('PROBE_MOOD');
+    expect(this.getColumn(schema, 'mood').type).toBe('probe_mood');
   }
 
   /** A `SERIAL` numbers itself through `nextval`, the way an identity column does without one. */

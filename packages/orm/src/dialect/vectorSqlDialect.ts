@@ -15,7 +15,7 @@ import type {
 import { unsupportedVectorMetric } from '../type/vector.js';
 import { UqlUsageError } from '../util/uqlError.js';
 import { AbstractDialect } from './abstractDialect.js';
-import { encodeFloat32s, type VectorCast } from './vectorCast.js';
+import { encodeFloat32s } from './vectorLiteral.js';
 
 /**
  * Vector search for the SQL dialects: the distance a `$sort` ranks by and projects, and the ANN tuning.
@@ -87,19 +87,12 @@ export abstract class VectorSqlDialect extends AbstractDialect {
   }
 
   /**
-   * Binds a vector, both as a persisted value and as the query vector of a distance expression, so a
-   * dialect needing a conversion around it (`$1::vector`, `CAST(? AS VECTOR(n))`) declares it once.
+   * Binds a vector, both as a persisted value and as the query vector of a distance expression, so a dialect
+   * needing a conversion around it (`CAST(? AS VECTOR(n))`) declares it once. Postgres types it by the column it
+   * is written to or measured against, whichever extension's type that is.
    */
   protected appendVectorValue(ctx: QueryContext, value: readonly unknown[], _field?: FieldOptions): void {
     ctx.addValue(this.features.vectorBytes ? encodeFloat32s(value) : `[${value.join(',')}]`);
-  }
-
-  /**
-   * The vector type this dialect actually has for a declared one, so the cast follows the column
-   * rather than naming a type the engine does not define.
-   */
-  supportedVectorType(cast: VectorCast): VectorCast {
-    return this.features.narrowVectorTypes ? cast : 'vector';
   }
 
   /**

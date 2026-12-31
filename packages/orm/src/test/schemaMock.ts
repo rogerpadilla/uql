@@ -89,6 +89,7 @@ export function mockGeneratedSchema(): SchemaAST {
     { name: 'published_at', type: { category: 'timestamp' } },
     { name: 'read_at', type: { category: 'time' } },
     { name: 'embedding', type: { category: 'vector', length: 3 } },
+    { name: 'search', type: { category: 'string', raw: 'tsvector' } },
   ]);
   const regions = mockTableNode('regions', [
     { name: 'code', type: { category: 'integer' }, isPrimaryKey: true, nullable: false },

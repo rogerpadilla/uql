@@ -54,7 +54,7 @@ class PostgresDialectSpec extends PgFamilySpec {
         $limit: 5,
       }),
     );
-    expect(statement).toBe('SELECT "id" FROM "HalfvecItem" ORDER BY "vec" <=> $1::halfvec LIMIT 5');
+    expect(statement).toBe('SELECT "id" FROM "HalfvecItem" ORDER BY "vec" <=> $1 LIMIT 5');
     expect(values).toEqual(['[1,2,3]']);
   }
 
@@ -76,7 +76,7 @@ class PostgresDialectSpec extends PgFamilySpec {
         $limit: 5,
       }),
     );
-    expect(statement).toBe('SELECT "id" FROM "SparsevecItem" ORDER BY "vec" <-> $1::sparsevec LIMIT 5');
+    expect(statement).toBe('SELECT "id" FROM "SparsevecItem" ORDER BY "vec" <-> $1 LIMIT 5');
     expect(values).toEqual(['{3:1}/3']);
   }
 
@@ -87,7 +87,23 @@ class PostgresDialectSpec extends PgFamilySpec {
       @Field(f.column('sparsevec').nullable()) vec!: number[] | null;
     }
     const { sql: statement, values } = this.exec((ctx) => this.dialect.insert(ctx, SparsevecItem2, { vec: [1, 0, 2] }));
-    expect(statement).toBe('INSERT INTO "SparsevecItem2" ("vec") VALUES ($1::sparsevec) RETURNING "id" "id"');
+    expect(statement).toBe('INSERT INTO "SparsevecItem2" ("vec") VALUES ($1) RETURNING "id" "id"');
+    expect(values).toEqual(['{1:1,3:2}/3']);
+  }
+
+  shouldInsertASparsevecColumnWrittenAsSqlAsASparseLiteral() {
+    @Entity({ name: 'SparsevecItem3' })
+    class SparsevecItem3 {
+      @Field(f.number().autoIncrement()) id?: number;
+      @Field(
+        f
+          .column('vector')
+          .columnType(sql`public.SPARSEVEC(3)`)
+          .nullable(),
+      )
+      vec!: number[] | null;
+    }
+    const { values } = this.exec((ctx) => this.dialect.insert(ctx, SparsevecItem3, { vec: [1, 0, 2] }));
     expect(values).toEqual(['{1:1,3:2}/3']);
   }
 

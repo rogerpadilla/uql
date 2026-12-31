@@ -14,13 +14,16 @@ type MethodSource = (col: ColumnNode, propertyName: string) => readonly string[]
  * answer. The builder itself is the column's type, `f.column('varchar')`.
  */
 const METHOD_SOURCE = {
-  // The type's bounds, which its family's builder takes.
-  type: (col) => [
-    ...(col.type.length && col.type.category === 'string' ? [`.length(${col.type.length})`] : []),
-    ...(col.type.length && isVectorCategory(col.type.category) ? [`.dimensions(${col.type.length})`] : []),
-    ...(writesPrecision(col.type) ? [`.precision(${col.type.precision})`] : []),
-    ...(col.type.precision !== undefined && col.type.scale !== undefined ? [`.scale(${col.type.scale})`] : []),
-  ],
+  // The type's bounds, which its family's builder takes, or the engine's own type, which states its own.
+  type: ({ type }) =>
+    type.raw
+      ? [`.columnType(${sqlTag(type.raw)})`]
+      : [
+          ...(type.length && type.category === 'string' ? [`.length(${type.length})`] : []),
+          ...(type.length && isVectorCategory(type.category) ? [`.dimensions(${type.length})`] : []),
+          ...(writesPrecision(type) ? [`.precision(${type.precision})`] : []),
+          ...(type.precision !== undefined && type.scale !== undefined ? [`.scale(${type.scale})`] : []),
+        ],
   // A column is NOT NULL unless it says otherwise; a key is a key, which holds no null.
   nullable: (col) => (col.nullable && !col.isPrimaryKey ? ['.nullable()'] : []),
   isPrimaryKey: (col) => (col.isPrimaryKey && !col.isAutoIncrement ? ['.id()'] : []),
@@ -62,7 +65,7 @@ export function fieldDecoratorSource(builder: string, col: ColumnNode): string {
 /** The uql imports the field's decorator needs besides `Field`, as {@link indexNeedsRaw} tells for an index. */
 export function fieldImports(col: ColumnNode): string[] {
   const name = defaultSource(col)?.name;
-  return [...(col.generatedAs === undefined ? [] : ['sql']), ...(name ? [name] : [])];
+  return [...(col.generatedAs === undefined && !col.type.raw ? [] : ['sql']), ...(name ? [name] : [])];
 }
 
 /**

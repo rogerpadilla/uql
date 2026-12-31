@@ -853,7 +853,7 @@ export abstract class PgFamilySpec extends AbstractSqlDialectSpec {
         vec: [1, 2, 3],
       }),
     );
-    expect(statement).toBe('INSERT INTO "VectorItem" ("vec") VALUES ($1::vector) RETURNING "id" "id"');
+    expect(statement).toBe('INSERT INTO "VectorItem" ("vec") VALUES ($1) RETURNING "id" "id"');
     expect(values).toEqual(['[1,2,3]']);
   }
 

@@ -27,7 +27,6 @@ import { BYTES_PREFIX, type HydrateKind } from './hydrateColumn.js';
 import { type JsonAccessMode, type JsonContainer, type JsonKeyWrite, type JsonSlot, unlessThen } from './jsonSql.js';
 import { type CarriedFields, type RelationRows, type SelectTerm } from './readSqlDialect.js';
 import { ANSI_SQL_VALUES } from './syntaxSqlDialect.js';
-import { resolveVectorCast, toSparsevecLiteral } from './vectorCast.js';
 
 /** A Postgres-wire dialect's options: the base's, and how its driver binds a parameter. */
 export type PgLikeDialectOptions = DialectOptions & {
@@ -69,7 +68,6 @@ export const PG_FEATURES: SqlDialectFeatures = {
   textSearchReadsIndex: false,
   textScoreIndexes: false,
   orderedJsonAggregates: true,
-  narrowVectorTypes: false,
   vectorTuningNeedsTransaction: true,
   serialDeclaresPrimaryKey: false,
   triggers: {
@@ -409,16 +407,6 @@ export abstract class PgLikeSqlDialect extends AbstractSqlDialect {
 
   protected override appendJsonValue(ctx: QueryContext, value: unknown, type: JsonColumnType): void {
     ctx.append(this.jsonVal(ctx, value, type));
-  }
-
-  /**
-   * pgvector needs the cast to pick the right type, and `sparsevec` needs its own literal: the dense
-   * `[1,0,2]` every other type takes is rejected as "invalid input syntax for type sparsevec".
-   */
-  protected override appendVectorValue(ctx: QueryContext, value: readonly unknown[], field?: FieldOptions): void {
-    const vectorType = this.supportedVectorType(resolveVectorCast(field));
-    ctx.addValue(vectorType === 'sparsevec' ? toSparsevecLiteral(value) : `[${value.join(',')}]`);
-    ctx.append(`::${vectorType}`);
   }
 
   /** `WITH ORDINALITY` numbers each element, which the aggregate orders by to keep the survivors in their order. */

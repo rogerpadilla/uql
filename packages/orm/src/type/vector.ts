@@ -1,6 +1,6 @@
-import type { VectorCast } from '../dialect/vectorCast.js';
 import type { IndexType } from '../schema/types.js';
 import { UqlUsageError } from '../util/uqlError.js';
+import type { VectorColumnType } from './entity.js';
 import type { EngineName } from './querier.js';
 
 /**
@@ -77,7 +77,7 @@ export function indexDistance(index: { readonly distance?: VectorDistance }): Ve
  */
 export type IndexedVectorField = {
   /** The field's vector type, which pgvector's operator classes are named after (`halfvec_cosine_ops`); `vector` where absent. */
-  readonly vectorType?: VectorCast;
+  readonly vectorType?: VectorColumnType;
   /** The field's dimensions, which an Atlas vector search index states. */
   readonly dimensions?: number;
 };

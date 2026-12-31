@@ -13,7 +13,7 @@ import { TursoDialect } from '../turso/tursoDialect.js';
 import { TursoLocalDialect } from '../turso/tursoLocalDialect.js';
 import type { Query, AbstractType, VectorDistance } from '../type/index.js';
 import type { AbstractSqlDialect } from './abstractSqlDialect.js';
-import { encodeFloat32s, parseVectorLiteral, toSparsevecLiteral } from './vectorCast.js';
+import { encodeFloat32s } from './vectorLiteral.js';
 
 /** A per-field default metric, which a query without `$distance` inherits. */
 @Entity({ name: 'L2Item' })
@@ -83,14 +83,14 @@ const engines: Engine[] = [
   {
     name: 'PostgresDialect',
     dialect: new PostgresDialect(),
-    distance: (metric, ph, col) => `${col} ${PG_OPS[metric]} ${ph}::vector`,
+    distance: (metric, ph, col) => `${col} ${PG_OPS[metric]} ${ph}`,
     supported: ['cosine', 'l2', 'inner', 'l1'],
     unsupported: [],
   },
   {
     name: 'CockroachDialect',
     dialect: new CockroachDialect(),
-    distance: (metric, ph, col) => `${col} ${PG_OPS[metric]} ${ph}::vector`,
+    distance: (metric, ph, col) => `${col} ${PG_OPS[metric]} ${ph}`,
     supported: ['cosine', 'l2', 'inner'],
     // Not implemented upstream: `<+>`/`vector_l1_ops` throw "operator class is not supported".
     unsupported: ['l1'],
@@ -483,40 +483,6 @@ describe('dialects without vector search', () => {
 });
 
 /**
- * Reading a vector back: pgvector returns text where the field promises `number[]`, and a string still
- * satisfies the compiler. Driven by the column's own cast, never by sniffing the text.
- */
-describe('parseVectorLiteral', () => {
-  it('should read a dense literal back as the array that was written', () => {
-    expect(parseVectorLiteral('[1,0,2.5]', 'vector')).toEqual([1, 0, 2.5]);
-    expect(parseVectorLiteral('[-1,2e-3]', 'halfvec')).toEqual([-1, 0.002]);
-    expect(parseVectorLiteral('[]', 'vector')).toEqual([]);
-  });
-
-  it('should expand a sparse literal to the dense array the field type promises', () => {
-    // The exact inverse of toSparsevecLiteral, including the zeros it drops.
-    expect(parseVectorLiteral(toSparsevecLiteral([1, 0, 2]), 'sparsevec')).toEqual([1, 0, 2]);
-    expect(parseVectorLiteral('{}/3', 'sparsevec')).toEqual([0, 0, 0]);
-  });
-
-  it('should round-trip whatever the write side produced, for every cast', () => {
-    const dense = [0.5, 0, -2, 0, 1];
-    expect(parseVectorLiteral(`[${dense.join(',')}]`, 'vector')).toEqual(dense);
-    expect(parseVectorLiteral(toSparsevecLiteral(dense), 'sparsevec')).toEqual(dense);
-  });
-
-  it('should keep out of the way when the text is not that column’s literal', () => {
-    // Returning undefined lets the caller keep the raw value instead of inventing one.
-    expect(parseVectorLiteral('not a vector', 'vector')).toBeUndefined();
-    expect(parseVectorLiteral('[1,two]', 'vector')).toBeUndefined();
-    expect(parseVectorLiteral('[1,,2]', 'vector')).toBeUndefined(); // a hole is not a zero
-    expect(parseVectorLiteral('{1:}/3', 'sparsevec')).toBeUndefined(); // nor is a missing value
-    expect(parseVectorLiteral('[1,2]', 'sparsevec')).toBeUndefined();
-    expect(parseVectorLiteral('{9:1}/3', 'sparsevec')).toBeUndefined(); // index past the dimension
-  });
-});
-
-/**
  * `$project` names a new column, and the entity's own names are taken: both would come back under
  * the one name, so the distance would silently stand in for the real value.
  */
@@ -538,7 +504,7 @@ describe('vector $project', () => {
   });
 
   it('should accept a name of its own', () => {
-    expect(exec('score')).toContain('::vector "score"');
+    expect(exec('score')).toContain('<=> $1 "score"');
   });
 });
 

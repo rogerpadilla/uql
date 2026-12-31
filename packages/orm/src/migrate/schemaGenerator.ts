@@ -553,7 +553,7 @@ export class SqlSchemaGenerator implements SchemaGenerator {
     const body = definitions.map((definition) => `  ${definition}`).join(',\n');
     const vector =
       this.dialect.vectorExtension &&
-      [...table.columns.values()].some((column) => isVectorCategory(column.type.category));
+      [...table.columns.values()].some(({ type }) => isVectorCategory(type.category) && !type.raw);
     // A table created only if missing creates its indexes the same way, or re-creating a schema fails on the first.
     const indexOptions = { ifNotExists: !!options.ifNotExists && this.features.indexIfNotExists };
     return [

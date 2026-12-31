@@ -66,7 +66,6 @@ export const MYSQL_FEATURES: SqlDialectFeatures = {
   textSearchReadsIndex: true,
   textScoreIndexes: true,
   orderedJsonAggregates: true,
-  narrowVectorTypes: false,
   vectorTuningNeedsTransaction: false,
   serialDeclaresPrimaryKey: false,
   triggers: {

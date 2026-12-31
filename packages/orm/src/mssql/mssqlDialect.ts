@@ -71,7 +71,6 @@ const MSSQL_FEATURES: SqlDialectFeatures = {
   textSearchReadsIndex: false,
   textScoreIndexes: false,
   orderedJsonAggregates: true,
-  narrowVectorTypes: false,
   vectorTuningNeedsTransaction: false,
   serialDeclaresPrimaryKey: false,
   triggers: {

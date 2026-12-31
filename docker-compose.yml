@@ -75,6 +75,33 @@ services:
     volumes:
       - ./docker/init-pg.sql:/docker-entrypoint-initdb.d/init-pg.sql
 
+  # Postgres with `pg_search`, for what only ParadeDB runs: its search index and its own vector type. The empty file in
+  # place of its bootstrap leaves pgvector out of every database, so nothing leans on it unnoticed.
+  paradedb:
+    image: paradedb/paradedb:0.28.5-pg19
+    restart: always
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: test
+    command: ['postgres', '-c', 'shared_preload_libraries=pg_search']
+    ports:
+      - 5452:5432
+    container_name: uql-paradedb-19
+    healthcheck:
+      # `-h` waits for the real server, as the postgres check above explains.
+      test:
+        [
+          'CMD-SHELL',
+          'PGPASSWORD=test psql -h 127.0.0.1 -U test -d test -q -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pg_search"',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    volumes:
+      - /dev/null:/docker-entrypoint-initdb.d/10_bootstrap_paradedb.sh:ro
+
   # Local stand-in for Neon's edge proxy: forwards a websocket connection to a plain
   # Postgres backend, so `@neondatabase/serverless` can be tested without a hosted Neon
   # project. ALLOW_ADDR_REGEX must match the `address` query param the client sends

@@ -10,6 +10,9 @@ export const postgresConnection = (database = 'test') => ({
   database,
 });
 
+/** Postgres with `pg_search` and without pgvector. */
+export const paradedbConnection = () => ({ ...postgresConnection(), port: 5452 });
+
 const COCKROACH_PORT = 26257;
 
 /** Where the CockroachDB container answers: set `UQL_COCKROACH_HOST` where something else holds the port on `0.0.0.0`. */

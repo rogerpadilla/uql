@@ -1,17 +1,16 @@
 // Canonical types, between an engine's SQL types and TypeScript's.
 
 import type { AbstractDialect } from '../dialect/abstractDialect.js';
-import type { VectorCast } from '../dialect/vectorCast.js';
 import { valueFieldOf } from '../entity/metadata/relations.js';
-import type { ColumnType, FieldMeta, FieldOptions } from '../type/entity.js';
+import type { ColumnType, FieldMeta, FieldOptions, VectorColumnType } from '../type/entity.js';
 import { type DialectFeatures, type DialectName, QuerySql } from '../type/index.js';
 import { DATE_PRECISION } from '../util/date.js';
 import { columnFamily, isIntegerColumn } from '../util/field.util.js';
 import { constantSql } from '../util/sql.js';
 import type { CanonicalType, SizeVariant, TypeCategory } from './types.js';
 
-/** Whether a category is one of the vector types, narrowing it to the cast pgvector names use. */
-export function isVectorCategory(category: TypeCategory | undefined): category is VectorCast {
+/** Whether a category is one of the vector types, narrowing it to the column type of that name. */
+export function isVectorCategory(category: TypeCategory | undefined): category is VectorColumnType {
   return category === 'vector' || category === 'halfvec' || category === 'sparsevec';
 }
 
@@ -96,7 +95,7 @@ const SQL_TO_CANONICAL: Readonly<Record<string, CanonicalType>> = {
 };
 
 /** The scalar half of an engine's type map; the vector categories are added per engine below. */
-type ScalarTypeMap = Record<Exclude<TypeCategory, VectorCast>, string>;
+type ScalarTypeMap = Record<Exclude<TypeCategory, VectorColumnType>, string>;
 
 /** How one engine spells the canonical types: a base name per category, size variants, and a default decimal precision. */
 type EngineTypes = {
@@ -111,8 +110,7 @@ type EngineTypes = {
 
 /**
  * pgvector is the only engine with three vector column types, so every other engine maps all three
- * canonical categories onto the single type it does have (see `SqlDialectFeatures.narrowVectorTypes`,
- * the dialect-side half of the same fact).
+ * canonical categories onto the single type it does have.
  */
 function withVectorType(scalars: ScalarTypeMap, vector: string): Record<TypeCategory, string> {
   return { ...scalars, vector, halfvec: vector, sparsevec: vector };
@@ -285,6 +283,12 @@ type TypeBounds = {
  */
 export function sqlToCanonical(sqlType: string, reported: TypeBounds = {}): CanonicalType {
   const normalized = sqlType.toLowerCase().trim();
+  const [, unqualified] = QUALIFIED_TYPE.exec(normalized) ?? [];
+  if (unqualified) {
+    // An extension may keep its vector type in a schema of its own (`pdb.vector(512)`): a vector still, spelled its way.
+    const { category, length } = sqlToCanonical(unqualified);
+    return isVectorCategory(category) ? { category, length, raw: sqlType } : { category: 'string', raw: sqlType };
+  }
   const unsigned = normalized.includes('unsigned');
   const withoutUnsigned = normalized.replace(/\s*unsigned\s*/i, ' ').trim();
 
@@ -294,10 +298,10 @@ export function sqlToCanonical(sqlType: string, reported: TypeBounds = {}): Cano
     .replace(/^(\w+)\((\d+)\)\s+(.+)$/, '$1 $3($2)')
     .match(/^([a-z][a-z0-9_ ]*?)(?:\(([^)]+)\))?$/);
   const base = match ? SQL_TO_CANONICAL[match[1]] : undefined;
-  const length = reported.dimensions ?? reported.length;
   if (!match || !base) {
-    return { category: 'string', raw: sqlType, length };
+    return { category: 'string', raw: sqlType || undefined };
   }
+  const length = reported.dimensions ?? reported.length;
 
   const params = match[2]?.split(',').map((param) => param.trim()) ?? [];
   const [first, second] = params
@@ -318,6 +322,38 @@ export function sqlToCanonical(sqlType: string, reported: TypeBounds = {}): Cano
     scale: decimal ? (reported.scale ?? second) : undefined,
     unsigned: unsigned || undefined,
   };
+}
+
+/** A type named under its schema, `pdb.vector(512)`, and the name alone. */
+const QUALIFIED_TYPE = /^(?:\w+|"[^"]+")\.(.+)$/;
+
+/**
+ * A type as every spelling of it reads: case and spacing aside, but for what is quoted (an enum's values, a name
+ * created in its own case), and under the longer name where an engine prints a type's other one.
+ */
+function spelling(raw: string): string {
+  return raw
+    .trim()
+    .replace(/'[^']*'|"([^"]*)"|[^'"]+/g, (part, name: string | undefined) =>
+      part.startsWith("'") ? part : (name ?? part.toLowerCase().replace(/\s*([(),])\s*/g, '$1')),
+    )
+    .replace(/^varbit\b/, 'bit varying')
+    .replace(/^year\(4\)$/, 'year');
+}
+
+/**
+ * Whether two types uql maps to nothing of its own name one type, as a declaration writes it and as an engine
+ * prints it back: a schema counts only where both state one, and an array is compared by its elements.
+ */
+function sameRawType(a: string | undefined, b: string | undefined): boolean {
+  if (a === undefined || b === undefined) {
+    return a === b;
+  }
+  if (a.endsWith('[]') && b.endsWith('[]')) {
+    return areTypesEqual(sqlToCanonical(a.slice(0, -2)), sqlToCanonical(b.slice(0, -2)));
+  }
+  const [one, other] = [spelling(a), spelling(b)];
+  return one === other || one.endsWith(`.${other}`) || other.endsWith(`.${one}`);
 }
 
 /**
@@ -452,6 +488,7 @@ function fieldType(options: FieldOptions): CanonicalType {
 export function areTypesEqual(a: CanonicalType, b: CanonicalType): boolean {
   return (
     a.category === b.category &&
+    sameRawType(a.raw, b.raw) &&
     a.size === b.size &&
     a.length === b.length &&
     a.precision === b.precision &&
@@ -468,7 +505,8 @@ export function areTypesEqual(a: CanonicalType, b: CanonicalType): boolean {
  * as lowering one does: `TEXT` to `VARCHAR(50)` truncates, and `NUMERIC` to `NUMERIC(5,2)` rounds.
  */
 export function isBreakingTypeChange(from: CanonicalType, to: CanonicalType): boolean {
-  if (from.category !== to.category) {
+  // Nothing is known of what a type uql does not map can hold.
+  if (from.category !== to.category || !sameRawType(from.raw, to.raw)) {
     return true;
   }
   // Only where both state a size: an unsized member of a family is the engine's base type, wider than

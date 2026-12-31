@@ -71,7 +71,6 @@ export const SQLITE_FEATURES: SqlDialectFeatures = {
   textSearchReadsIndex: true,
   textScoreIndexes: false,
   orderedJsonAggregates: true,
-  narrowVectorTypes: false,
   vectorTuningNeedsTransaction: false,
   serialDeclaresPrimaryKey: true,
   triggers: {

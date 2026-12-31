@@ -1,11 +1,11 @@
 import { hexToBytes } from '../util/bytes.js';
 import { decodeDate } from '../util/date.js';
 import { decodeWideNumber, parseBigInt } from '../util/wideNumber.js';
-import { decodeFloat32s, parseVectorLiteral, type VectorCast } from './vectorCast.js';
+import { decodeFloat32s, parseVectorLiteral } from './vectorLiteral.js';
 
 /**
  * How a stored column is decoded on read: the inverse of `AbstractSqlDialect.persistKind`. `json`
- * parses; a {@link VectorCast} says which literal; `boolean` undoes an engine with no boolean type,
+ * parses; `vector` reads either literal; `boolean` undoes an engine with no boolean type,
  * `number` and `bigint` a driver that hands a wide integer or a decimal back as text, `decimal` an exact
  * decimal read as its text, whatever the driver hands, and `date` and `bytes` a row that crossed JSON inside its parent's statement, which spells both as text. `float32` is
  * a vector bound as bytes (`DialectFeatures.vectorBytes`).
@@ -19,7 +19,7 @@ export type HydrateKind =
   | 'date'
   | 'bytes'
   | 'float32'
-  | VectorCast;
+  | 'vector';
 
 /** How one column's value reads back. */
 export type Decoder = (value: unknown) => unknown;
@@ -32,23 +32,19 @@ function fromText(decode: (text: string, value: unknown) => unknown): Decoder {
   };
 }
 
-/** A vector's text in the literal its cast writes, or its packed float32s in hex, which MariaDB reads. */
-function vectorDecoder(cast: VectorCast): Decoder {
-  return fromText((text, value) =>
-    text.startsWith(BYTES_PREFIX)
-      ? decodeFloat32s(hexToBytes(text.slice(BYTES_PREFIX.length)))
-      : (parseVectorLiteral(text, cast) ?? value),
-  );
-}
-
-const denseVector = vectorDecoder('vector');
+/** A vector's literal, or its packed float32s in hex, which MariaDB reads. */
+const vectorDecoder: Decoder = fromText((text, value) =>
+  text.startsWith(BYTES_PREFIX)
+    ? decodeFloat32s(hexToBytes(text.slice(BYTES_PREFIX.length)))
+    : (parseVectorLiteral(text) ?? value),
+);
 
 /** A vector bound as bytes: packed float32s as a driver returns them, else the hex that crossed JSON. */
 const float32Decoder: Decoder = (value) => {
   if (value instanceof ArrayBuffer) {
     return decodeFloat32s(new Uint8Array(value));
   }
-  return value instanceof Uint8Array ? decodeFloat32s(value) : denseVector(value);
+  return value instanceof Uint8Array ? decodeFloat32s(value) : vectorDecoder(value);
 };
 
 /** How a non-null cell of each kind decodes, keeping one already decoded or not in its kind's format. */
@@ -72,9 +68,7 @@ export const DECODERS: Readonly<Record<HydrateKind, Decoder>> = {
     }
   }),
   float32: float32Decoder,
-  vector: denseVector,
-  halfvec: vectorDecoder('halfvec'),
-  sparsevec: vectorDecoder('sparsevec'),
+  vector: vectorDecoder,
 };
 
 /**

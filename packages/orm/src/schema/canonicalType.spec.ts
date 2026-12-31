@@ -136,6 +136,15 @@ describe('canonicalType', () => {
       expect(sqlToCanonical('geometry(point)')).toEqual({ category: 'string', raw: 'geometry(point)' });
     });
 
+    it('should read a vector type an extension keeps in its own schema as a vector, rendered as written', () => {
+      expect(sqlToCanonical('pdb.vector(512)')).toEqual({ category: 'vector', length: 512, raw: 'pdb.vector(512)' });
+      expect(sqlToCanonical('public.mood')).toEqual({ category: 'string', raw: 'public.mood' });
+    });
+
+    it('should read the type of a column SQLite was given none for as a string, with nothing to render', () => {
+      expect(sqlToCanonical('')).toEqual({ category: 'string', raw: undefined });
+    });
+
     it('should detect UNSIGNED modifier', () => {
       const result = sqlToCanonical('INT UNSIGNED');
       expect(result.unsigned).toBe(true);
@@ -297,6 +306,35 @@ describe('canonicalType', () => {
       const type1: CanonicalType = { category: 'integer' };
       const type2: CanonicalType = { category: 'string' };
       expect(areTypesEqual(type1, type2)).toBe(false);
+    });
+
+    it.each([
+      ['pdb.vector(512)', 'pdb.vector(768)'],
+      ['pdb.vector(512)', 'vector(512)'],
+      ['tsvector', 'citext'],
+      ['citext', 'varchar'],
+      ['geometry(Point,4326)', 'geometry(Point,3857)'],
+      ['integer[]', 'bigint[]'],
+      ['sales.mood', 'support.mood'],
+      ["enum('Draft')", "enum('draft')"],
+      ['Mood', '"Mood"'],
+    ])('should tell %s from %s', (one, other) => {
+      expect(areTypesEqual(sqlToCanonical(one), sqlToCanonical(other))).toBe(false);
+      expect(isBreakingTypeChange(sqlToCanonical(one), sqlToCanonical(other))).toBe(true);
+    });
+
+    /** As a declaration spells it, and as an engine prints it back. */
+    it.each([
+      ['TSVECTOR', 'tsvector'],
+      ['geometry(Point, 4326)', 'geometry(Point,4326)'],
+      ['int[]', 'integer[]'],
+      ['varchar(20)[]', 'character varying(20)[]'],
+      ['public.mood', 'mood'],
+      ['Mood', 'mood'],
+      ['"mood"', 'mood'],
+      ["ENUM('Draft', 'sent')", "enum('Draft','sent')"],
+    ])('should read %s and %s as one type', (declared, printed) => {
+      expect(areTypesEqual(sqlToCanonical(declared), sqlToCanonical(printed))).toBe(true);
     });
 
     it('should compare string lengths', () => {

@@ -43,7 +43,7 @@ class CockroachDialectSpec extends PgFamilySpec {
       $sort: { vec: { $vector: [1, 2, 3] } },
       $limit: 10,
     });
-    expect(ctx.sql).toBe('SELECT "id" FROM "VectorItem" ORDER BY "vec" <=> $1::vector LIMIT 10');
+    expect(ctx.sql).toBe('SELECT "id" FROM "VectorItem" ORDER BY "vec" <=> $1 LIMIT 10');
     expect(ctx.values).toEqual(['[1,2,3]']);
   }
 
@@ -54,7 +54,7 @@ class CockroachDialectSpec extends PgFamilySpec {
       $sort: { vec: { $vector: [1, 2, 3], $distance: 'l2' } },
       $limit: 5,
     });
-    expect(ctx.sql).toBe('SELECT "id" FROM "VectorItem" ORDER BY "vec" <-> $1::vector LIMIT 5');
+    expect(ctx.sql).toBe('SELECT "id" FROM "VectorItem" ORDER BY "vec" <-> $1 LIMIT 5');
   }
 
   shouldHaveVectorOperatorClassesAndNoExtension() {

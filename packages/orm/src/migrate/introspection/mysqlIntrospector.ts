@@ -87,7 +87,7 @@ export class MysqlSchemaIntrospector extends AbstractSqlSchemaIntrospector {
     );
     return rows.map((row) => ({
       name: row.column_name,
-      type: row.column_type.toUpperCase(),
+      type: row.column_type,
       nullable: row.is_nullable === 'YES',
       defaultValue: this.parseDefaultValue(row.column_default, row.extra),
       isAutoIncrement: row.extra.toLowerCase().includes('auto_increment'),

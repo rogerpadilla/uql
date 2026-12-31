@@ -114,17 +114,15 @@ export class PostgresSchemaIntrospector extends AbstractSqlSchemaIntrospector {
    * database scans meet that table every time something else is migrating.
    *
    * `attgenerated` rather than `is_generated`, which cannot part a stored generated column from the
-   * virtual one Postgres 18 added and uql never declares. CockroachDB states it too. `format_type` for an
-   * extension type's modifier, which `information_schema` drops: a `vector(256)` read back as `vector`.
-   * CockroachDB names that type `vector` where Postgres says `USER-DEFINED`.
+   * virtual one Postgres 18 added and uql never declares. CockroachDB states it too. The type is as
+   * `format_type` prints it, bounds, array and schema included, which `information_schema` drops or splits up; the
+   * bare name covers a table dropped meanwhile, as above.
    */
   protected async getColumns(read: TableRowReader, tableName: string): Promise<ReadColumn[]> {
     const rows = await read<PostgresColumnRow>(
       sql`
       SELECT
         c.column_name,
-        c.data_type,
-        c.udt_name,
         c.is_nullable,
         c.column_default,
         c.character_maximum_length,
@@ -133,8 +131,7 @@ export class PostgresSchemaIntrospector extends AbstractSqlSchemaIntrospector {
         c.is_identity,
         c.identity_generation,
         CASE WHEN a.attgenerated = 's' THEN c.generation_expression END AS generated_as,
-        CASE WHEN (c.data_type IN ('USER-DEFINED', 'vector') OR c.data_type LIKE 'timestamp%') AND a.atttypmod > -1
-          THEN format_type(a.atttypid, a.atttypmod) END AS formatted_type,
+        ${this.typeSql} AS type,
         pg_catalog.col_description(
           to_regclass(quote_ident(c.table_schema) || '.' || quote_ident(c.table_name)),
           c.ordinal_position
@@ -151,7 +148,7 @@ export class PostgresSchemaIntrospector extends AbstractSqlSchemaIntrospector {
     );
     return rows.map((row) => ({
       name: row.column_name,
-      type: row.formatted_type?.toUpperCase() ?? this.normalizeType(row.data_type, row.udt_name),
+      type: row.type,
       nullable: row.is_nullable === 'YES',
       defaultValue: this.parseDefaultValue(row.column_default),
       isAutoIncrement: this.isAutoIncrement(row.column_default, row.is_identity),
@@ -162,6 +159,9 @@ export class PostgresSchemaIntrospector extends AbstractSqlSchemaIntrospector {
       generatedAs: row.generated_as ?? undefined,
     }));
   }
+
+  /** A column's type, its bounds, array and schema included. */
+  protected readonly typeSql: QuerySql = sql`COALESCE(format_type(a.atttypid, a.atttypmod), c.data_type)`;
 
   /** Whether `information_schema.columns c` lists a column the table shows: every one, on Postgres. */
   protected readonly visibleColumnSql: QuerySql = sql`TRUE`;
@@ -234,8 +234,12 @@ export class PostgresSchemaIntrospector extends AbstractSqlSchemaIntrospector {
   /** An index's access method, which is the type it declares. */
   protected readonly indexMethodSql: QuerySql = sql`am.amname`;
 
-  /** An entry's operator class, where it is not the default for its type. */
-  protected readonly opsClassSql: QuerySql = sql`CASE WHEN op.opcdefault THEN NULL ELSE op.opcname END`;
+  /** An entry's operator class where it is not its type's default, under its schema where a statement has to name one. */
+  protected readonly opsClassSql: QuerySql = sql`CASE
+    WHEN op.opcdefault THEN NULL
+    WHEN pg_opclass_is_visible(op.oid) THEN op.opcname::text
+    ELSE quote_ident((SELECT nspname FROM pg_namespace WHERE oid = op.opcnamespace)) || '.' || quote_ident(op.opcname)
+  END`;
 
   /** From `pg_constraint`, whose key arrays keep each column paired with the one it references. */
   protected async getForeignKeys(read: TableRowReader, tableName: string): Promise<ForeignKeySchema[]> {
@@ -307,17 +311,6 @@ export class PostgresSchemaIntrospector extends AbstractSqlSchemaIntrospector {
     const distance = this.dialect.distanceOfMetric(opsClass ? /_([a-z0-9]+)_ops$/.exec(opsClass)?.[1] : 'l2');
     const entries = index.entries.map(({ opsClass: _opsClass, ...entry }) => entry);
     return distance ? { ...index, distance, entries } : index;
-  }
-
-  protected normalizeType(dataType: string, udtName: string): string {
-    // Handle user-defined types and arrays
-    if (dataType === 'USER-DEFINED') {
-      return udtName.toUpperCase();
-    }
-    if (dataType === 'ARRAY') {
-      return `${udtName.replace(/^_/, '').toUpperCase()}[]`;
-    }
-    return dataType.toUpperCase();
   }
 
   /**
@@ -423,6 +416,10 @@ export class CockroachSchemaIntrospector extends PostgresSchemaIntrospector {
     'hash',
   ]);
 
+  /** Its `format_type` drops a spatial type's shape and SRID, `geometry(Point,4326)`, which only its own column states. */
+  protected override readonly typeSql = sql`CASE WHEN c.udt_name IN ('geometry', 'geography') THEN c.crdb_sql_type
+    ELSE COALESCE(format_type(a.atttypid, a.atttypmod), c.data_type) END`;
+
   /** Not `rowid`, the `NOT VISIBLE` key it gives a table declared without one, which no entity can name. */
   protected override readonly visibleColumnSql = sql`c.is_hidden = 'NO'`;
 
@@ -470,9 +467,7 @@ type PostgresIndexRow = {
 
 type PostgresColumnRow = {
   column_name: string;
-  data_type: string;
-  udt_name: string;
-  formatted_type: string | null;
+  type: string;
   is_nullable: string;
   column_default: string | null;
   is_identity: string;

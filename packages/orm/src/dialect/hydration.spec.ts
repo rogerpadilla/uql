@@ -137,16 +137,11 @@ describe('decoded fields', () => {
     expect(decoded(postgres, WideOwned)).toEqual([['ownerId', 'bigint']]);
   });
 
-  it('should keep the narrow vector casts on Postgres, the only engine that has them', () => {
+  it('should read a narrow vector by its literal, whichever the engine stored it as', () => {
     expect(decoded(postgres, NarrowVectorItem)).toEqual([
-      ['half', 'halfvec'],
-      ['sparse', 'sparsevec'],
+      ['half', 'vector'],
+      ['sparse', 'vector'],
     ]);
-  });
-
-  it('should read narrow vectors back as dense everywhere else, because that is how they were written', () => {
-    // The bug this prevents: decoding by the field's own declared cast would hunt for a `{1:1}/3`
-    // literal on an engine that only ever stored `[0,0,1]`, and hand back the raw text instead.
     expect(decoded(new CockroachDialect(), NarrowVectorItem, true)).toEqual([
       ['id', 'number'],
       ['half', 'vector'],

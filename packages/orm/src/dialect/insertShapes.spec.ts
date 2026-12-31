@@ -64,7 +64,7 @@ describe('insert shapes', () => {
 
   it("should send vector columns through the dialect's vector hook", () => {
     expect(sqlFor({ name: 'a', embedding: [0.1, 0.2] })).toEqual({
-      sql: 'INSERT INTO "Shaped" ("name", "embedding") VALUES ($1, $2::vector) RETURNING "id" "id"',
+      sql: 'INSERT INTO "Shaped" ("name", "embedding") VALUES ($1, $2) RETURNING "id" "id"',
       values: ['a', '[0.1,0.2]'],
     });
   });

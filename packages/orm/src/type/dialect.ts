@@ -224,8 +224,6 @@ export interface SqlDialectFeatures extends DialectFeatures {
   readonly jsonArrivesDecoded: boolean;
   /** Whether a JSON aggregate takes an `ORDER BY` of its own; where not, a relation's rows keep their derived table's order. */
   readonly orderedJsonAggregates: boolean;
-  /** Whether the engine has pgvector's `halfvec` and `sparsevec`; elsewhere both map onto `vector`. */
-  readonly narrowVectorTypes: boolean;
   /** Whether an ANN index's tuning `SET` applies only inside a transaction, as `SET LOCAL` does. */
   readonly vectorTuningNeedsTransaction: boolean;
   /** Whether the serial column type states `PRIMARY KEY` itself, as SQLite's `AUTOINCREMENT` must. */

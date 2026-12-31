@@ -65,11 +65,10 @@ export class SqliteSchemaIntrospector extends AbstractSqlSchemaIntrospector {
 
     return rows.map((row): ReadColumn => ({
       name: row.name,
-      type: this.normalizeType(row.type),
+      type: row.type,
       nullable: row.notnull === 0,
       defaultValue: this.parseDefaultValue(row.dflt_value),
       isAutoIncrement: soleKey && row.pk > 0 && row.type.toUpperCase() === 'INTEGER',
-      length: this.extractLength(row.type),
       generatedAs: row.hidden === STORED_GENERATED ? generatedExpression(ddl, row.name) : undefined,
     }));
   }
@@ -157,17 +156,6 @@ export class SqliteSchemaIntrospector extends AbstractSqlSchemaIntrospector {
   /** A PRAGMA takes no parameters, so the name it reads is written into the statement, escaped. */
   private pragma(name: string, of: string): QuerySql {
     return sql.text(`PRAGMA ${name}(${this.dialect.escapeId(of)})`);
-  }
-
-  protected normalizeType(type: string): string {
-    // Extract base type without length/precision
-    const match = type.match(/^([A-Za-z][A-Za-z0-9_]*)/);
-    return match ? match[1].toUpperCase() : type.toUpperCase();
-  }
-
-  protected extractLength(type: string): number | undefined {
-    const match = type.match(/\((\d+)\)/);
-    return match ? Number.parseInt(match[1], 10) : undefined;
   }
 
   protected parseDefaultValue(defaultValue: string | null): ColumnDefault | undefined {

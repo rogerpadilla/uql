@@ -33,6 +33,9 @@ export class Post {
   @Field(f.column('vector').dimensions(3).nullable())
   embedding?: number[] | null;
 
+  @Field(f.column('text').columnType(sql`tsvector`).nullable())
+  search?: string | null;
+
   @ManyToOne(() => User, { references: (post) => post.authorId })
   author?: User;
 

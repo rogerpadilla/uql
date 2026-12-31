@@ -409,7 +409,7 @@ export type JsonColumnType = ColumnTypeOf<'json'>;
 
 type BlobColumnType = ColumnTypeOf<'blob'>;
 export type BooleanColumnType = ColumnTypeOf<'boolean'>;
-type VectorColumnType = ColumnTypeOf<'vector'>;
+export type VectorColumnType = ColumnTypeOf<'vector'>;
 
 /** SQL column types supported by uql migrations. */
 export type ColumnType = ColumnTypeOf<ColumnFamily>;

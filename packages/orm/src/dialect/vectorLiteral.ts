@@ -1,18 +1,4 @@
-/**
- * Kept out of `schema/canonicalType.ts`: importing one function from that migration/codegen module
- * pulled all ~18 KB of its type-mapping tables into every consumer's bundle.
- */
-
-/** Vector cast types supported by pgvector. */
-export type VectorCast = 'vector' | 'halfvec' | 'sparsevec';
-
-/** Resolves the effective cast from field options, `columnType` taking priority over `type`. */
-export function resolveVectorCast(field: { type?: unknown; columnType?: unknown } | undefined): VectorCast {
-  const raw = field?.columnType ?? field?.type;
-  if (raw === 'halfvec') return 'halfvec';
-  if (raw === 'sparsevec') return 'sparsevec';
-  return 'vector';
-}
+/** How a vector crosses the wire: as a literal, or as the bytes some engines take. */
 
 /**
  * pgvector's `sparsevec` literal: 1-based `index:value` pairs of the non-zero elements, then the
@@ -25,12 +11,12 @@ export function toSparsevecLiteral(values: readonly unknown[]): string {
 }
 
 /**
- * A vector column's text as the dense array its field promises (pgvector returns text), read by `cast`
- * as it was written, `{1:1,3:2}/3` or `[1,2,3]`; `undefined` where the text matches neither.
+ * A vector column's text as the dense array its field promises, whichever literal it is, `{1:1,3:2}/3` or
+ * `[1,2,3]`; `undefined` where it is neither.
  */
-export function parseVectorLiteral(raw: string, cast: VectorCast): number[] | undefined {
+export function parseVectorLiteral(raw: string): number[] | undefined {
   const text = raw.trim();
-  return cast === 'sparsevec' ? parseSparse(text) : parseDense(text);
+  return parseSparse(text) ?? parseDense(text);
 }
 
 const SPARSE_LITERAL = /^\{(.*)\}\/(\d+)$/;

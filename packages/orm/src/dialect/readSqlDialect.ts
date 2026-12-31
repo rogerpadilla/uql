@@ -126,7 +126,6 @@ import {
 import { type Decoder, DECODERS, type HydrateKind } from './hydrateColumn.js';
 import { orRefuse, JsonSqlDialect } from './jsonSqlDialect.js';
 import { conjunction, chain } from './syntaxSqlDialect.js';
-import { resolveVectorCast } from './vectorCast.js';
 
 /** A column's decoder: its family's decode, then the value type's `from` where it has one. */
 function composeDecoder(kind: HydrateKind | undefined, codec: FieldCodec | undefined): Decoder | undefined {
@@ -1393,7 +1392,7 @@ export abstract class ReadSqlDialect extends JsonSqlDialect {
       case 'json':
         return this.features.jsonArrivesDecoded ? undefined : 'json';
       case 'vector':
-        return this.features.vectorBytes ? 'float32' : this.supportedVectorType(resolveVectorCast(field));
+        return this.features.vectorBytes ? 'float32' : 'vector';
       case 'boolean':
         return 'boolean';
       case 'numeric':

@@ -2,84 +2,66 @@
 
 Newest first, `[yyyy-mm-dd]`. One short paragraph per group of related changes: what changed for users, not how or why. `**Breaking (area):**` marks only a change most users must act on, or one that silently changes what a query reads or writes; a rename or tightening the compiler reports is a plain line. `**Fixed (area):**` marks a fix, and `**New (area):**` a feature. The area is what the change touches: `http`, `client`, `entity`, `querier`, `migrate`, `types`, `nestjs`, or an engine (`mariadb`). No internals, sizes or tests.
 
+## [1.4.0] - 2026-12-31
+
+Run `drift:check` after upgrading: a column type uql does not map (`tsvector`, `citext`, an enum) was never compared, and now is.
+
+- **New (postgres):** ParadeDB's vector type works without pgvector: ``f.column('vector').columnType(sql`pdb.vector(512)`)``. Vectors are sent without a cast, `$1` for `$1::vector`.
+- **Fixed (migrate):** a change to or from a type uql does not map shows as drift, and `sync` holds it as unsafe.
+- **Fixed (migrate):** `generate:from-db` keeps such a type, and on Postgres the schema of an extension's type or operator class.
+- The `narrowVectorTypes` dialect feature is gone.
+
 ## [1.3.1] - 2026-12-30
 
-On MongoDB, check any `$where` comparing a JSON field with a whole object, which was never documented: it is now refused, as on SQL.
-
-- **Fixed (mongodb):** `{ kind: { public: 1 } }` on a JSON field is refused, as on SQL, where it matched only documents holding that exact object. Filter by path, `{ 'kind.public': 1 }`. On every engine it no longer compiles, and the error names the path form.
-- **Fixed (mysql, mongodb):** `returning` on an insert or an upsert is the row as written, as on the other engines, where it also showed what an after hook then changed.
-- **Fixed (querier):** a condition asking nothing is none on every engine: `{ $not: {} }` beside another operator, `{ $ne: 'a', $not: {} }`, and an empty one in `$having` were invalid SQL, and on MongoDB a read refused an empty `$not` and took an empty map as a value.
-- **Fixed (mongodb):** an aggregate's own `$where` is read as a query's is, so the two match the same rows and refuse the same input: an `$in` given no list, or `sql` under a `$startsWith`, by name.
+- **Fixed (mongodb):** a JSON field compared with a whole object is refused, as on SQL: filter by path, `{ 'kind.public': 1 }`.
+- **Fixed (mysql, mongodb):** `returning` on an insert or an upsert is the row as written, before its after hooks.
+- **Fixed (querier):** an empty condition, such as `{ $not: {} }`, is no condition on every engine.
+- **Fixed (mongodb):** an aggregate's own `$where` matches and refuses what a query's does.
 
 ## [1.3.0] - 2026-12-30
 
-Check each to-many or one-to-one with `cascade: 'persist'` that you update: the children left out are now unlinked, not deleted, and the update is refused where their foreign key is required.
-
-- **Breaking (querier):** `cascade: 'persist'` deletes nothing: an update unlinks the children it leaves out, setting their foreign key to `null`, where it deleted them, moving a versioned one on, and is refused where that key cannot be `null`. A column of the key another relation reads too, a shared `tenantId`, keeps its value. Use `cascade: true` to delete them. Over HTTP, such an update needs the key's `wire` to take `'update'`, and no longer the children's to take `'delete'`.
-- **Fixed (querier):** `findManyAndCount` counts only the rows a `$required` relation keeps where its page is empty, on every SQL engine.
-- **Fixed (querier):** `$distinct` sorts by a relation aggregate or a JSON path it selects on every engine, where most refused it, and on CockroachDB and SQL Server places nulls (`ascNullsLast`). On CockroachDB, `findManyAndCount` populates a to-many whose rows join or sort by a to-one.
-- **Fixed (mongodb):** a `$sort` through a to-one orders by a field its `$select` leaves out, a relation aggregate of it, or a relation of its own, where it was ignored or failed.
-- **Fixed (mongodb):** a relation aggregate a read only filters or sorts by is left out of its rows, and one of a missing row sorts as SQL's does, a count as 0. A `$required` relation inside a populated one drops the rows with no match, as on SQL.
-- **Fixed (mongodb):** `$text` works beside a condition on a relation or a sort by a relation aggregate, where it was refused, and an aggregate grouped through two relations with a `$where` on the first groups right, where every row fell in one group. `$distinct` keeps a vector search's order, and its total counts rows apart by a score it projects.
-- **Fixed (mongodb):** an aggregate's `$sort` places nulls as it says (`ascNullsLast`), and a relation aggregate selected through a populated to-one is read, where it came back missing.
-- On MongoDB, a relation aggregate a read only selects is computed for its page's rows alone, not for every row it matches.
+- **Breaking (querier):** `cascade: 'persist'` no longer deletes: an update unlinks the children it leaves out, and is refused where their foreign key is required. Use `cascade: true` to delete them. See the [upgrade guide](https://uql-orm.dev/upgrade-guide). Over HTTP, it needs the foreign key's `wire` to take `'update'`.
+- **Fixed (querier):** `findManyAndCount` counts right on an empty page with a `$required` relation, and `$distinct` sorts by a relation aggregate or a JSON path on every engine.
+- **Fixed (mongodb):** sorting through a to-one, relation aggregates, `$required` inside a populated relation, `$text` beside a relation condition and `ascNullsLast` in an aggregate work as on SQL.
 
 ## [1.2.0] - 2026-12-29
 
-Check any query whose `$where` names a field one of its entity's filters reads: the filter now holds too. Upgrade if you use MongoDB, where two operators on one field could match more rows than asked, in a read, an update or a delete; or if a payload of yours can hold `undefined`, which an update wrote.
+Upgrade if you use MongoDB, where two operators on one field could match more rows than asked, or if a payload of yours can hold `undefined`. See the [upgrade guide](https://uql-orm.dev/upgrade-guide).
 
-- **Fixed (querier):** an entity's filter holds beside a `$where` naming its field, and beside another filter on it, where it gave way: under a filter on `tenantId`, `{ tenantId: 'other' }` reads no row. Pass `{ filters: { name: false } }` to turn one off. `softDelete` still gives way, so `{ deletedAt: { $ne: null } }` lists deleted rows. A stored aggregate or a view whose own `$where` names a filtered field changes with it: sync the schema and recompute its stored values.
-- **Fixed (querier):** a filter no longer gets in the way of a write reaching rows by key. Deleting a parent takes the children one hides, where it left them orphaned or failed on their foreign key, and an upsert updates and returns the row one hides, where it could fail on the duplicate key.
-- **Fixed (querier):** `undefined` in an update or an upsert is a key left out, as in an insert: `{ name: undefined }` leaves the name and `{ posts: undefined }` the posts, where it cleared one and deleted the other, and on a policy's column moved the row out of it. Write `null`, or `[]` for a list, to clear.
-- **Fixed (querier):** a many-to-many target listed twice is linked once, and an update listing one whose link was soft-deleted replaces that link, where it added a second beside it. Replacing a long list of children leaves those a filter hides, as a short one does, and fits what D1 and SQL Server bind.
-- **Fixed (mongodb):** a field is held to every operator on it, where one overwrote another MongoDB spells the same way: `{ $startsWith: 'a', $endsWith: 'z' }`, `{ $isNotNull: true, $ne: 'x' }` or `$gte` beside `$between` kept the last alone.
-- **Fixed (mongodb):** more answers as on SQL. In an aggregate, a grouped, `$min` or `$max` key is its string, `$having` compares it as one, `$countDistinct` leaves nulls out, and an empty group in its own `$where` is no condition. An upsert that inserts leaves its `onUpdate` fields unset. `$limit: 0` reads no row in a populated relation or an aggregate, where it was refused. An `ascNullsLast` or its like is held in a relation aggregate's page, and adds no key to `$distinct` rows.
-- **Fixed (mongodb):** a vector search takes `$skip`, and reads the relation aggregates it selects or sorts by.
-- **Fixed (mssql):** with `$limit: 0`, an aggregate answers no row, and `findManyAndCount` with `$distinct` the real total.
+- **Fixed (querier):** a filter holds beside a `$where` on its field, where it gave way: pass `{ filters: { name: false } }` to turn one off. Soft delete still gives way.
+- **Fixed (querier):** a filter no longer hides rows from a cascading delete or an upsert.
+- **Fixed (querier):** `undefined` in an update or an upsert is a key left out. Write `null`, or `[]` for a list, to clear.
+- **Fixed (querier):** a many-to-many target listed twice, or whose link was soft-deleted, is linked once.
+- **Fixed (mongodb):** every operator on a field holds, where `{ $startsWith: 'a', $endsWith: 'z' }` kept the last alone.
+- **Fixed (mongodb):** aggregates, upserts and `$limit: 0` answer as on SQL, and a vector search takes `$skip` and relation aggregates.
+- **Fixed (mssql):** `$limit: 0` works in an aggregate, and in `findManyAndCount` with `$distinct`.
 
 ## [1.1.3] - 2026-12-29
 
 Upgrade if a one-to-one child has its parent's key as its own primary key: an update naming that key deleted every other parent's child.
 
-- **Fixed (querier):** an update replacing a child keyed by its parent's key deletes that parent's child alone. One listing more related rows than a statement binds, 2,098 on SQL Server, is written, where it was refused.
-- **Fixed (querier):** `findOneById` keeps a `$where` condition on the key itself, where the id replaced it.
+- **Fixed (querier):** such an update deletes that parent's child alone, and one listing more rows than a statement binds is written.
+- **Fixed (querier):** `findOneById` keeps a `$where` condition on the key.
 - The `mongodb` driver 8 is supported.
 
 ## [1.1.2] - 2026-12-29
 
-- **Fixed (querier):** `returning` reports every row the write wrote, where one a filter or a policy hides from then on was left out on MySQL and MongoDB, and after an update with a `$limit` on every engine.
+- **Fixed (querier):** `returning` reports every row written, those a filter or a policy then hides included.
 
 ## [1.1.1] - 2026-12-29
 
-- **Fixed (querier):** an insert, and a write to an entity with policies, are as fast as before 1.1.0.
+- **Fixed (querier):** inserts, and writes to an entity with policies, are as fast as before 1.1.0.
 
 ## [1.1.0] - 2026-12-28
 
-Upgrade if you serve an API with fields hidden by `wire`, or hold rows with policies: both could be got past. Run a migration afterwards, which replaces the policies, checks, partial indexes and triggers whose SQL was wrong. Some queries that were quietly misread are now refused, by name: see the [upgrade guide](https://uql-orm.dev/upgrade-guide).
+Upgrade if you serve an API with fields hidden by `wire`, or hold rows with policies: both could be got past. Then run a migration, which replaces the policies, checks, partial indexes and triggers whose SQL was wrong. See the [upgrade guide](https://uql-orm.dev/upgrade-guide), which lists the queries now refused.
 
-- **Fixed (http):** a field hidden by `wire` can no longer be read, filtered, sorted or searched by, whether by its column's name, a dotted path, an empty `$select`, a `$text` or a populated row's key.
-- **Fixed (http):** a call by id keeps the conditions a middleware adds on the key, and is refused where `wire` hides the key.
-- **Fixed (http):** an update replacing a one-to-one row is refused where that entity's `wire` takes no `delete`.
-- **Fixed (querier):** a policy is checked on what a write leaves: on computed columns too, with no row counting as proof for itself, and through relations held to their own policies.
-- **Fixed (querier):** a row is checked before the children it is saved with: a project created with its first member needs a policy that lets its owner in.
-- **Fixed (querier):** a write a policy refuses is undone even where its error is caught inside a transaction; on MongoDB that transaction no longer commits.
-- **Fixed (querier):** a `sql` condition holding an `OR` no longer reaches past filters and policies from inside a group.
-- **Fixed (querier):** `policies: 'native'` refuses an empty context where its role reads past row-level security, and a cascading delete keeps the children of a parent its delete policy keeps.
-- **Fixed (querier):** policies and filters that read each other in a circle are refused by name, and a cascading delete ends where rows are each other's children.
-- **Fixed (querier):** `restoreMany` keeps a condition on the soft-delete field, where it restored rows that condition left out.
-- **Fixed (querier):** a `$sort` by a vector after one by a relation binds each its own values, and `{ $not: {} }` on a field is no condition on SQL, where it was invalid.
-- **Fixed (migrate):** a native policy with a `when` holds exactly the rows it names, a `must`, an `$or` or several transitions included.
-- **Fixed (migrate):** a stored aggregate filtered by an `$or` counts right as a row changes parent, on engines whose triggers fire per row.
-- **Fixed (migrate):** `generate:from-db` writes any table or column name as valid code, where a hostile one could run its own.
-- **Fixed (mongodb):** a vector search with no `$where` is held to filters and policies: list their columns in its Atlas `vectorSearch` index.
-- **Fixed (mongodb):** a populated to-one filtered by one of its own relations, by the query or its policies, is read, where it was refused.
-- **Fixed (mongodb, turso, mysql):** an update or a delete held to a policy reading a relation runs, a versioned one included.
-- A key that names no field or relation is refused in every clause, where it was ignored or read as a column, and so is `$populate: { author: ['name'] }`: write `{ author: { $select: { name: true } } }`.
-- A read left no field is refused, by its `$select` or with every field `eager(false)`, where it read every one.
-- A `$text` on MongoDB whose `$fields` leave out a field its index covers is refused, where `$fields` was ignored.
-- An object sent as a value, but for a date or bytes, is refused on MySQL, MariaDB, SQLite and SQL Server.
+- **Fixed (http):** a field hidden by `wire` can no longer be read, filtered, sorted or searched by, and replacing a one-to-one row needs its `wire` to take `'delete'`.
+- **Fixed (querier):** policies hold every row a write leaves, and a refused write is undone even where its error is caught.
+- **Fixed (querier):** a `sql` condition holding an `OR` no longer reaches past filters and policies, and `restoreMany` keeps its condition on the soft-delete field.
+- **Fixed (migrate):** `generate:from-db` escapes table and column names, where a hostile one could run code.
+- **Fixed (mongodb):** a vector search with no `$where` is held to filters and policies: list their columns in its Atlas index.
 - `mysql2` 3.17 or later is required.
-- `getMeta(Entity).fields` and `.relations` are typed by the entity's keys alone, and have no prototype.
 
 ## [1.0.3] - 2026-12-18
 
@@ -91,13 +73,13 @@ Upgrade if you serve an API with fields hidden by `wire`, or hold rows with poli
 
 ## [1.0.1] - 2026-12-12
 
-- The README and the coding-agent skill cover value types, including `.of({ from: (text) => new Decimal(text) })` over a library type whose `toJSON()` already prints its text, such as decimal.js.
+- The README and the coding-agent skill cover value types.
 
 ## [1.0.0] - 2026-12-12
 
 - uql is stable: from 1.0 a change that breaks code written from the docs takes a major version.
-- **New (entity):** `.of(Type)` reads and writes a string, numeric or date column as a value type: `f.column('date').of(Temporal.PlainDate)`, `f.date().of(Temporal.Instant)`, `f.decimal(12, 2).of(Money)`, any class whose static `from(text)` reads what its `toJSON()` prints. Rows hold the type on every engine and over HTTP; filters, `$having`, `$min`/`$max`, cursors and defaults take it, and a value its column cannot hold, such as a `PlainDateTime` in a timestamp, is refused at the write.
-- **Fixed (mssql):** `findManyStream` reads a `BIGINT`, a `UNIQUEIDENTIFIER` and a `TIME` as every other read does, and a `TIME` reads back as text, as on every other engine, where it was a `Date`.
+- **New (entity):** `.of(Type)` reads and writes a string, numeric or date column as a value type, `f.decimal(12, 2).of(Money)` or `f.column('date').of(Temporal.PlainDate)`: any class whose static `from(text)` reads what its `toJSON()` prints, on every engine and over HTTP.
+- **Fixed (mssql):** `findManyStream` reads a `BIGINT`, a `UNIQUEIDENTIFIER` and a `TIME` as other reads do, and a `TIME` is text, where it was a `Date`.
 
 ## [0.122.1] - 2026-12-10
 

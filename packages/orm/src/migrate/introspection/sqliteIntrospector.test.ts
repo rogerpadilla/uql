@@ -88,8 +88,8 @@ class SqliteIntrospectorIt extends AbstractIntrospectorIt {
     );
 
     expect(schema.columns.map(({ name, type, length }) => ({ name, type, length }))).toEqual([
-      { name: 'untyped', type: '', length: undefined },
-      { name: 'code', type: 'VARCHAR', length: 12 },
+      { name: 'untyped', type: '' },
+      { name: 'code', type: 'VARCHAR(12)' },
     ]);
   }
 

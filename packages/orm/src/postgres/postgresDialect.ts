@@ -1,10 +1,23 @@
 import { AGGREGATE_VALUE_ALIAS } from '../dialect/aliases.js';
-import { PG_FEATURES, PG_SQL_VALUES, PgLikeSqlDialect } from '../dialect/pgLikeSqlDialect.js';
+import { PG_SQL_VALUES, PgLikeSqlDialect } from '../dialect/pgLikeSqlDialect.js';
+import { toSparsevecLiteral } from '../dialect/vectorLiteral.js';
 import { getMeta } from '../entity/index.js';
-import type { QueryContext, SqlDialectFeatures, SqlDialectName, SqlValues, AbstractType } from '../type/index.js';
+import {
+  type AbstractType,
+  type FieldOptions,
+  type QueryContext,
+  QuerySql,
+  type SqlDialectName,
+  type SqlValues,
+} from '../type/index.js';
+import { constantSql } from '../util/sql.js';
 
-/** What Postgres has: pgvector, the only engine with `halfvec` and `sparsevec`. */
-export const POSTGRES_FEATURES: SqlDialectFeatures = { ...PG_FEATURES, narrowVectorTypes: true };
+/** Whether a field's column is a `sparsevec`, named or written out as SQL, `public.sparsevec(3)`. */
+function isSparsevec(field: FieldOptions | undefined): boolean {
+  const type = field?.columnType ?? field?.type;
+  const name = type instanceof QuerySql ? constantSql(type) : type;
+  return typeof name === 'string' && /\bsparsevec\b/i.test(name);
+}
 
 /** PostgreSQL, under every driver: `pg`, Neon, PGlite, `bun:sql`. Adds pgvector. */
 export class PostgresDialect extends PgLikeSqlDialect {
@@ -12,10 +25,17 @@ export class PostgresDialect extends PgLikeSqlDialect {
 
   override readonly vectorExtension: string | undefined = 'vector';
 
-  override readonly features: SqlDialectFeatures = POSTGRES_FEATURES;
-
   /** `uuidv7()` is Postgres 18+; an older server refuses it itself. */
   override readonly sqlValues: SqlValues = { ...PG_SQL_VALUES, uuidv7: 'uuidv7()' };
+
+  /** pgvector's `sparsevec` refuses the dense literal every other vector type takes. */
+  protected override appendVectorValue(ctx: QueryContext, value: readonly unknown[], field?: FieldOptions): void {
+    if (isSparsevec(field)) {
+      ctx.addValue(toSparsevecLiteral(value));
+      return;
+    }
+    super.appendVectorValue(ctx, value, field);
+  }
 
   /**
    * `to_regclass` rather than a `::regclass` cast: it answers `NULL` for a table that does not exist

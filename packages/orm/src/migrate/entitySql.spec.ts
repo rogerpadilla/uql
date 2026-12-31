@@ -94,7 +94,7 @@ describe('SQL an entity declares', () => {
       @Field(f.number().autoIncrement()) id?: number;
       @Field(f.vector(3).nullable()) embedding?: number[] | null;
     }
-    expect(ddl(new PostgresDialect(), Near)).toContain(`CHECK ("embedding" <=> '[1,2,3]'::vector < 0.5)`);
+    expect(ddl(new PostgresDialect(), Near)).toContain(`CHECK ("embedding" <=> '[1,2,3]' < 0.5)`);
   });
 
   it('should refuse a predicate given no entity to read it against', () => {

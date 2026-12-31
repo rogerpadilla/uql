@@ -1,3 +1,4 @@
+import { canonicalToSql } from '../../schema/canonicalType.js';
 import type { IndexEntry, IndexSchema } from '../../type/index.js';
 import { indexDistance } from '../../type/vector.js';
 import { UqlUsageError } from '../../util/uqlError.js';
@@ -26,7 +27,8 @@ export class PgIndexDdl extends IndexDdl {
     if (!this.isVectorIndex(index)) {
       return entry.opsClass ? ` ${entry.opsClass}` : '';
     }
-    const vectorType = this.dialect.supportedVectorType(index.vectorType ?? 'vector');
+    // The type the engine stores it as: CockroachDB keeps a `halfvec` as its one `VECTOR`.
+    const vectorType = canonicalToSql({ category: index.vectorType ?? 'vector' }, this.dialect).toLowerCase();
     const opsClass = `${vectorType}_${this.indexMetric(index)}_ops`;
     // IVFFlat has neither a sparsevec nor an L1 operator class; HNSW has all of them (pgvector 0.8.2).
     if (index.type === 'ivfflat' && (vectorType === 'sparsevec' || indexDistance(index) === 'l1')) {

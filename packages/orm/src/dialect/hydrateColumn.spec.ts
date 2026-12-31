@@ -95,10 +95,9 @@ describe('DECODERS', () => {
     expect(DECODERS.json(parsed)).toBe(parsed);
   });
 
-  it('should read a vector by the cast its column was written with', () => {
+  it('should read a vector in either literal', () => {
     expect(DECODERS.vector('[1,0,2]')).toEqual([1, 0, 2]);
-    expect(DECODERS.sparsevec('{1:1,3:2}/3')).toEqual([1, 0, 2]);
-    expect(DECODERS.halfvec('[1,0,2]')).toEqual([1, 0, 2]);
+    expect(DECODERS.vector('{1:1,3:2}/3')).toEqual([1, 0, 2]);
   });
 
   /** MariaDB's `VEC_ToText` keeps six digits, so its vectors cross as their packed float32s instead. */
@@ -118,7 +117,7 @@ describe('DECODERS', () => {
     expect(DECODERS.float32('[1,0,2]')).toEqual([1, 0, 2]);
   });
 
-  it('should keep text that is not that column’s literal', () => {
-    expect(DECODERS.sparsevec('[1,2]')).toBe('[1,2]');
+  it('should keep text that is no vector literal', () => {
+    expect(DECODERS.vector('[1,two]')).toBe('[1,two]');
   });
 });

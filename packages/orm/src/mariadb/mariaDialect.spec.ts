@@ -1,7 +1,7 @@
 import { expect } from 'vitest';
 import type { JsonUpdateCaseName } from '../dialect/abstractSqlDialect-spec.js';
 import { MySqlFamilySpec } from '../dialect/mysqlFamilyDialect-spec.js';
-import { encodeFloat32s } from '../dialect/vectorCast.js';
+import { encodeFloat32s } from '../dialect/vectorLiteral.js';
 import { Company, ItemTag, MeasureUnitCategory, VectorItem, Tax } from '../test/index.js';
 import { createSpec } from '../test/spec.util.js';
 import { MariaDialect } from './mariaDialect.js';

@@ -2,12 +2,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { Entity, f, Field } from '../../entity/index.js';
+import { defineEntity, Entity, f, Field } from '../../entity/index.js';
+import { areTypesEqual, sqlToCanonical } from '../../schema/canonicalType.js';
 import { driftOf, planOf, syncOf } from '../../test/drift.js';
 import { linkUqlOrmSource, provisioningTimeout } from '../../test/index.js';
 import { dropTables, sqlPools, syncedPool } from '../../test/sqlPools.js';
 import type { SqlQuerierPool, AbstractType } from '../../type/index.js';
 import { sql } from '../../util/index.js';
+import { EntityCodeGenerator } from '../codegen/entityCodeGenerator.js';
 import { Migrator } from '../migrator.js';
 
 const TABLE = 'drift_sync_user';
@@ -351,6 +353,57 @@ describe.each(sqlPools('test_drift'))('drift and sync (%s)', (_engine, connect) 
     },
     provisioningTimeout,
   );
+});
+
+/** Types uql maps to nothing of its own, each as somebody may write it, which its engine may print back otherwise. */
+const NATIVE_TYPES: Record<string, readonly string[]> = {
+  postgres: [
+    'tsvector',
+    'inet',
+    'interval',
+    'tstzrange',
+    'xml',
+    'point',
+    'varbit(5)',
+    'jsonpath',
+    'int[]',
+    'text[]',
+    'float8[]',
+    'varchar(20)[]',
+    'numeric(10, 2)[]',
+    'timestamptz[]',
+    'timestamp(3)[]',
+    'pg_catalog.cidr',
+  ],
+  cockroachdb: ['tsvector', 'inet', 'interval', 'varbit(5)', 'int8[]', 'text[]', 'float8[]', 'geometry(Point, 4326)'],
+  mysql: ["enum('Draft', 'sent')", "set('A','b')", 'year', 'point', 'geometry'],
+  mariadb: ["enum('Draft', 'sent')", "set('A','b')", 'year', 'point', 'geometry', 'inet6'],
+  mssql: ['xml', 'hierarchyid', 'geography', 'sql_variant'],
+  sqlite: ['geometry(4)', 'point z', 'anything'],
+};
+
+describe.each(sqlPools('test_drift', 'pglite'))('native types (%s)', (engine, connect) => {
+  const types = NATIVE_TYPES[engine];
+  const Native = defineEntity({
+    name: 'drift_native',
+    fields: Object.fromEntries(types.map((type, at) => [`c${at}`, f.string().columnType(sql.text(type)).nullable()])),
+  });
+  const pool = syncedPool(connect, [Native]);
+
+  it('should read each back as the type declared', async () => {
+    expect(await driftOf(pool(), Native, 'drift_native')).toEqual([]);
+  });
+
+  it('should generate each as a type that reads back the same', async () => {
+    const [entity] = new EntityCodeGenerator(
+      await new Migrator(pool(), { entities: [] }).schemaIntrospector.introspect(['drift_native']),
+    ).generateAll();
+    const written = [...(entity?.code.matchAll(/columnType\(sql`(.+?)`\)/g) ?? [])].map(([, type]) =>
+      sqlToCanonical(type),
+    );
+    expect(written).toHaveLength(types.length);
+    written.forEach((type, at) => expect(areTypesEqual(type, sqlToCanonical(types[at]))).toBe(true));
+  });
 });
 
 /**

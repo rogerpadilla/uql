@@ -55,9 +55,8 @@ describe('index features', () => {
 
   /**
    * The types each engine's `CREATE INDEX` takes, verified live: Postgres 18's `pg_am` with pgvector, CockroachDB
-   * 26.4, MySQL 26.7, MariaDB 12.3, SQL Server 2025. `paradedb` is rendered only - no ParadeDB server runs here, so
-   * its `pg_search` DDL is not executed live. SQLite has no `USING` clause, so any type builds its plain index there,
-   * which is what lets an entity written for Postgres migrate.
+   * 26.4, MySQL 26.7, MariaDB 12.3, SQL Server 2025, ParadeDB in `paradedb.test.ts`. SQLite has no `USING` clause, so
+   * any type builds its plain index there, which is what lets an entity written for Postgres migrate.
    */
   const indexTypes: Record<keyof typeof dialects, readonly IndexType[]> = {
     postgres: ['btree', 'hash', 'gin', 'gist', 'brin', 'hnsw', 'ivfflat', 'fulltext', 'paradedb'],
